@@ -16,6 +16,12 @@ const { CacheStore } = require('./lib/cache-store');
 const { RangeServer } = require('./lib/range-server');
 const { DownloadTracker } = require('./lib/downloads');
 
+// Page-world codec router injected into the server page by
+// createMainWindow (see the file header for what/why). Read once at
+// module load so it also works from inside the asar.
+const CODEC_ROUTER_SOURCE = fs.readFileSync(
+  path.join(__dirname, 'lib', 'codec-router-page.js'), 'utf8');
+
 // ---------------------------------------------------------------- smoke test
 // --smoke-test=<dir> runs a headless-ish verification pass (used under xvfb):
 // loads the configured server, screenshots it, opens the library window, and
@@ -95,6 +101,21 @@ function createMainWindow() {
   }));
   attachFsEvents(mainWindow);
   loadServer(mainWindow);
+
+  // Codec-aware playback router: inject into the server page only, once
+  // per document load (the web UI is an SPA — hash navigation does not
+  // re-fire this). Best-effort: any failure leaves the page untouched.
+  mainWindow.webContents.on('did-finish-load', () => {
+    try {
+      if (mainWindow.isDestroyed()) return;
+      const page = new URL(mainWindow.webContents.getURL());
+      if (page.origin === new URL(cfg.serverUrl).origin) {
+        mainWindow.webContents
+          .executeJavaScript(CODEC_ROUTER_SOURCE)
+          .catch(() => { /* router is best-effort */ });
+      }
+    } catch (_) { /* noop */ }
+  });
 
   mainWindow.on('closed', () => { mainWindow = null; });
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
@@ -264,6 +285,7 @@ function registerIpc() {
       ext: en.ext,
       downloadedAt: (en.meta && en.meta.downloadedAt) || null,
       server: hostOf(en.meta && en.meta.serverUrl),
+      serverUrl: (en.meta && en.meta.serverUrl) || null,
       sourceUrl: (en.meta && en.meta.sourceUrl) || null,
     }));
   });

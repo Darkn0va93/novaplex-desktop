@@ -443,48 +443,191 @@ function buildCachePill() {
     body.appendChild(wrap);
   }
 
+  // ---- server-side codec routing for cached files -----------------------
+  // Chromium silently drops DTS/TrueHD/E-AC3/AC3 audio and cannot decode
+  // HEVC. When the source server is reachable we stream the item through
+  // its existing remux/transcode endpoints instead (same decision table
+  // as the page-world router in lib/codec-router-page.js — keep in sync).
+  // Unreachable server or any routing failure falls back to playing the
+  // cached file directly (the v0.1.2 behavior).
+  const NVDX_BAD_VIDEO = ['hevc', 'hvc1', 'hev1', 'h265'];
+  const NVDX_BAD_AUDIO = ['truehd', 'dts', 'dts-hd', 'dts-hd-ma', 'eac3', 'ac3', 'ac-3'];
+  let nvdxHevcOk = null;
+  const nvdxDecisionCache = new Map();
+
+  function nvdxNormCodec(c) {
+    return String(c || '').toLowerCase().replace(/[\s_]+/g, '-');
+  }
+
+  function nvdxHevcSupported() {
+    if (nvdxHevcOk !== null) return Promise.resolve(nvdxHevcOk);
+    try {
+      return navigator.mediaCapabilities
+        .decodingInfo({
+          type: 'file',
+          video: {
+            contentType: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+            width: 1920, height: 1080, bitrate: 12000000, framerate: 30,
+          },
+        })
+        .then((r) => { nvdxHevcOk = !!(r && r.supported); return nvdxHevcOk; },
+              () => { nvdxHevcOk = false; return false; });
+    } catch (e) {
+      nvdxHevcOk = false;
+      return Promise.resolve(false);
+    }
+  }
+
+  function nvdxFetchJson(url, timeoutMs) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs || 4000);
+    return fetch(url, { credentials: 'same-origin', signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .finally(() => clearTimeout(timer));
+  }
+
+  // Episode id -> decision directly; movie stream id -> find the item in
+  // the browse grid (the brief payload carries stream_id), then decide.
+  // Only successful (non-null) decisions are cached.
+  function nvdxCachedDecision(en) {
+    const src = en.sourceUrl || '';
+    const base = String(en.serverUrl || '').replace(/\/+$/, '');
+    if (!base) return Promise.resolve(null);
+    const em = /\/api\/episodes\/(\d+)\/stream/.exec(src);
+    if (em) {
+      const key = 'e' + em[1];
+      if (nvdxDecisionCache.has(key)) return nvdxDecisionCache.get(key);
+      return nvdxFetchJson(
+        base + '/api/playback/decision/episode/' + em[1] + '?device=web'
+      ).then((d) => { if (d) nvdxDecisionCache.set(key, d); return d; });
+    }
+    const sm = /\/api\/stream\/(\d+)/.exec(src);
+    if (!sm) return Promise.resolve(null);
+    const sid = sm[1];
+    const key = 's' + sid;
+    if (nvdxDecisionCache.has(key)) return nvdxDecisionCache.get(key);
+    const p = (async () => {
+      for (let off = 0; off <= 2000; off += 500) {
+        const page = await nvdxFetchJson(base + '/api/items?limit=500&offset=' + off);
+        const list = (page && page.items) || [];
+        if (!list.length) return null;
+        const hit = list.find((it) => String(it.stream_id) === sid);
+        if (hit) {
+          return nvdxFetchJson(
+            base + '/api/playback/decision/' + hit.id + '?device=web');
+        }
+        if (list.length < 500) return null;
+      }
+      return null;
+    })().then((d) => { if (d) nvdxDecisionCache.set(key, d); return d; });
+    return p;
+  }
+
+  // Returns a server-relative compatibility path, or null for direct play.
+  async function routeCachedEntry(en) {
+    try {
+      if (!en.sourceUrl || !en.serverUrl) return null;
+      const decision = await nvdxCachedDecision(en);
+      if (!decision) return null;
+      const streams = decision.streams || [];
+      const v = streams.find((x) => x && x.type === 'video');
+      const a = streams.find((x) => x && x.type === 'audio');
+      const bv = !!v && NVDX_BAD_VIDEO.indexOf(nvdxNormCodec(v.codec)) >= 0;
+      const ba = !!a && NVDX_BAD_AUDIO.indexOf(nvdxNormCodec(a.codec)) >= 0;
+      if (!bv && !ba) return null;
+      const sel = decision.selected || {};
+      const sid = sel.stream_id ||
+        (/\/api\/stream\/(\d+)/.exec(en.sourceUrl || '') || [])[1];
+      if (!sid) return null;
+      if (!bv) return '/api/remux/' + sid; // audio-only problem
+      const ok = await nvdxHevcSupported();
+      if (ok && !ba) return null; // decodable here + audio fine
+      return ok ? '/api/remux/' + sid
+                : '/api/transcode/' + sid + '?quality=1080p';
+    } catch (e) {
+      return null;
+    }
+  }
+
   function playEntry(en) {
-    // Inline-first: Chromium demuxes mkv/mp4/webm and decodes h264/aac/
-    // vp8/mp3/flac. Only genuinely unsupported codecs (hevc, dts, truehd,
-    // ...) hit the <video> error event — then offer the system player.
-    ipcRenderer.invoke('cache:remote-play', en.id).then((url) => {
-      if (!url) { showNote('File is no longer in the cache.'); return; }
-      body.innerHTML = '';
-      const wrap = document.createElement('div');
-      wrap.className = 'nvdx-cache-player';
-      const back = document.createElement('button');
-      back.type = 'button';
-      back.className = 'nvdx-cache-btn nvdx-cache-back';
-      back.textContent = '← Back';
-      back.addEventListener('click', () => renderList());
-      const v = document.createElement('video');
-      v.controls = true;
-      v.autoplay = true;
-      v.src = url;
-      v.addEventListener('error', () => {
-        if (wrap.querySelector('.nvdx-cache-fallback')) return;
-        const box = document.createElement('div');
-        box.className = 'nvdx-cache-fallback';
-        box.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;';
-        const p = document.createElement('div');
-        p.className = 'nvdx-cache-empty';
-        p.textContent = (en.name || 'This file') +
-          ' uses a codec Chromium cannot decode inline.';
-        const open = document.createElement('button');
-        open.type = 'button';
-        open.className = 'nvdx-cache-btn';
-        open.textContent = '▶ Open in default player';
-        open.addEventListener('click', () => {
-          ipcRenderer.invoke('library:openExternally', en.id).catch(() => {});
-        });
-        box.appendChild(p);
-        box.appendChild(open);
-        wrap.insertBefore(box, wrap.firstChild);
-      });
-      wrap.appendChild(v);
-      wrap.appendChild(back);
-      body.appendChild(wrap);
+    // Inline-first with server-side codec routing: when the source server
+    // is reachable and the item uses codecs Chromium cannot play (HEVC
+    // video, DTS/TrueHD/E-AC3/AC3 audio) we stream it through the
+    // server's remux/transcode endpoints instead of the cached file.
+    // Otherwise the cached file plays directly. A failing compatibility
+    // stream falls back to the local file, then to the system player.
+    ipcRenderer.invoke('cache:remote-play', en.id).then((localUrl) => {
+      if (!localUrl) { showNote('File is no longer in the cache.'); return; }
+      routeCachedEntry(en).then((serverPath) => {
+        let url = localUrl;
+        let viaServer = false;
+        if (serverPath && en.serverUrl) {
+          try {
+            url = new URL(serverPath, en.serverUrl).href;
+            viaServer = url !== localUrl;
+          } catch (e) { url = localUrl; viaServer = false; }
+        }
+        buildPlayer(en, url, localUrl, viaServer);
+      }, () => buildPlayer(en, localUrl, localUrl, false));
     }).catch(() => { /* ignore */ });
+  }
+
+  function buildPlayer(en, url, localUrl, viaServer) {
+    body.innerHTML = '';
+    const wrap = document.createElement('div');
+    wrap.className = 'nvdx-cache-player';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'nvdx-cache-btn nvdx-cache-back';
+    back.textContent = '← Back';
+    back.addEventListener('click', () => renderList());
+    const v = document.createElement('video');
+    v.controls = true;
+    v.autoplay = true;
+    v.src = url;
+    let triedLocal = false;
+    v.addEventListener('error', () => {
+      if (wrap.querySelector('.nvdx-cache-fallback')) return;
+      if (viaServer && !triedLocal) {
+        // Compatibility stream failed (server went away mid-play, ffmpeg
+        // missing, ...): try the cached file directly before handing off.
+        triedLocal = true;
+        v.src = localUrl;
+        return;
+      }
+      const box = document.createElement('div');
+      box.className = 'nvdx-cache-fallback';
+      box.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;';
+      const p = document.createElement('div');
+      p.className = 'nvdx-cache-empty';
+      p.textContent = (en.name || 'This file') +
+        ' uses a codec Chromium cannot decode inline.';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'nvdx-cache-btn';
+      open.textContent = '▶ Open in default player';
+      open.addEventListener('click', () => {
+        ipcRenderer.invoke('library:openExternally', en.id).catch(() => {});
+      });
+      box.appendChild(p);
+      box.appendChild(open);
+      wrap.insertBefore(box, wrap.firstChild);
+    });
+    wrap.appendChild(v);
+    if (viaServer) {
+      const hint = document.createElement('div');
+      hint.className = 'nvdx-cache-empty';
+      hint.style.cssText = 'padding:4px 0;font-size:12px;opacity:.75;';
+      hint.textContent = 'Streaming via server — compatibility ' +
+        (url.indexOf('/api/remux/') >= 0
+          ? 'remux (audio to AAC)'
+          : 'transcode (HEVC to 1080p)') +
+        ' because Chromium cannot decode this file inline.';
+      wrap.insertBefore(hint, v);
+    }
+    wrap.appendChild(back);
+    body.appendChild(wrap);
   }
 
   // Chips are best-effort: rebuilt from scratch on every refresh so
