@@ -7,7 +7,7 @@
  * files are browsable/playable offline via a local range server, and the
  * whole thing packages as an AppImage.
  */
-const { app, BrowserWindow, Menu, Tray, shell, ipcMain, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, shell, ipcMain, dialog, nativeImage, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -75,9 +75,6 @@ function baseWindowOpts(extra) {
     title: 'N0VAPlex Desktop',
     icon: icon(),
     backgroundColor: '#000000',
-    // Hide the native menu bar (white File/View/Help strip on Linux);
-    // Alt still reveals it, accelerators keep working.
-    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -148,53 +145,20 @@ function openLocalWindow(kind) {
 }
 
 // ---------------------------------------------------------------- menu / tray
-function buildMenu() {
-  const template = [
-    {
-      label: '&File',
-      submenu: [
-        { label: 'Downloads…', accelerator: 'CmdOrCtrl+Shift+D', click: () => openLocalWindow('downloads') },
-        { label: 'Media Cache Library…', accelerator: 'CmdOrCtrl+Shift+L', click: () => openLocalWindow('library') },
-        { label: 'Open Cache Folder', click: () => shell.openPath(cfg.cacheDir) },
-        { type: 'separator' },
-        { label: 'Settings…', click: () => openLocalWindow('settings') },
-        { type: 'separator' },
-        { role: 'quit' },
-      ],
-    },
-    {
-      label: '&View',
-      submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
-        { role: 'togglefullscreen' },
-        { type: 'separator' },
-        { role: 'toggleDevTools' },
-        { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-      ],
-    },
-    {
-      label: '&Help',
-      submenu: [
-        {
-          label: 'About N0VAPlex Desktop',
-          click: () => {
-            dialog.showMessageBox(mainWindow || undefined, {
-              type: 'info',
-              title: 'N0VAPlex Desktop',
-              message: `N0VAPlex Desktop ${app.getVersion()}`,
-              detail: `Server: ${cfg.serverUrl}\nCache: ${cfg.cacheDir}\n\nA desktop shell for N0VAPlex with managed local media cache and downloads.`,
-              buttons: ['OK'],
-            });
-          },
-        },
-      ],
-    },
+// The native menu bar is GONE for good (user ruling 2026-12-28: "gone, no
+// trace"): Menu.setApplicationMenu(null) so no File/View/Help strip renders
+// and Alt reveals nothing. The window shortcuts it carried live on as
+// invisible global shortcuts instead; the tray (where a desktop has one)
+// keeps its own menu.
+function installNoMenu() {
+  Menu.setApplicationMenu(null);
+  const shortcuts = [
+    ['CmdOrCtrl+Shift+D', () => openLocalWindow('downloads')],
+    ['CmdOrCtrl+Shift+L', () => openLocalWindow('library')],
   ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  for (const [accel, fn] of shortcuts) {
+    try { globalShortcut.register(accel, fn); } catch (_) { /* taken by another app */ }
+  }
 }
 
 function buildTray() {
@@ -302,7 +266,7 @@ app.whenReady().then(async () => {
   tracker.attach(session_default());
 
   registerIpc();
-  buildMenu();
+  installNoMenu();
   buildTray();
   createMainWindow();
 
@@ -334,6 +298,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  globalShortcut.unregisterAll();
   if (tracker) tracker.dispose();
   if (rangeServer) rangeServer.stop();
 });
