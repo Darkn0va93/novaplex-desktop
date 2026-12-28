@@ -1,8 +1,8 @@
 {
   "name": "novaplex-desktop",
   "productName": "N0VAPlex Desktop",
-  "version": "0.1.2",
-  "description": "N0VAPlex desktop client for Linux — browse, play, download and cache media locally. Packaged as an AppImage and RPM.",
+  "version": "0.2.0",
+  "description": "N0VAPlex desktop client for Linux \u2014 browse, play, download and cache media locally. Packaged as an AppImage and RPM.",
   "main": "src/main.js",
   "author": "Darkn0va93 / Hermes",
   "license": "MIT",
@@ -13,7 +13,9 @@
   "homepage": "https://git.example.com/novaplex-desktop",
   "scripts": {
     "start": "electron src/main.js",
+    "predist": "bash scripts/fetch-mpv.sh",
     "dist": "electron-builder --linux AppImage",
+    "prebuild": "bash scripts/fetch-mpv.sh",
     "build": "electron-builder --linux AppImage",
     "dist:rpm": "bash scripts/build-rpm.sh"
   },
@@ -24,7 +26,7 @@
   "build": {
     "appId": "tech.novaplex.desktop",
     "productName": "N0VAPlex Desktop",
-    "copyright": "Copyright © 2026 Darkn0va93",
+    "copyright": "Copyright \u00a9 2026 Darkn0va93",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -35,7 +37,9 @@
       "!**/*.map"
     ],
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "category": "AudioVideo",
       "icon": "build/icon.png",
       "synopsis": "N0VAPlex desktop client",
@@ -46,6 +50,12 @@
     "appImage": {
       "artifactName": "${productName}-${version}.${ext}"
     },
-    "npmRebuild": false
+    "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "resources/mpv",
+        "to": "mpv"
+      }
+    ]
   }
 }

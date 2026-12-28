@@ -11,6 +11,9 @@ if [ ! -d node_modules ]; then
   npm install --no-audit --no-fund
 fi
 
+echo "==> fetching bundled mpv (resources/mpv)"
+bash scripts/fetch-mpv.sh
+
 echo "==> building AppImage"
 npx electron-builder --linux AppImage
 

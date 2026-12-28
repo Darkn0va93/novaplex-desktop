@@ -524,53 +524,77 @@ function buildCachePill() {
     return p;
   }
 
-  // Returns a server-relative compatibility path, or null for direct play.
+  // Returns {bad, serverPath}: bad = the item uses codecs Chromium cannot
+  // play; serverPath = server-relative compatibility path when the source
+  // server can fix it (null = no server route -> local playback / mpv).
   async function routeCachedEntry(en) {
     try {
-      if (!en.sourceUrl || !en.serverUrl) return null;
+      if (!en.sourceUrl || !en.serverUrl) return { bad: false, serverPath: null };
       const decision = await nvdxCachedDecision(en);
-      if (!decision) return null;
+      if (!decision) return { bad: false, serverPath: null };
       const streams = decision.streams || [];
       const v = streams.find((x) => x && x.type === 'video');
       const a = streams.find((x) => x && x.type === 'audio');
       const bv = !!v && NVDX_BAD_VIDEO.indexOf(nvdxNormCodec(v.codec)) >= 0;
       const ba = !!a && NVDX_BAD_AUDIO.indexOf(nvdxNormCodec(a.codec)) >= 0;
-      if (!bv && !ba) return null;
+      if (!bv && !ba) return { bad: false, serverPath: null };
       const sel = decision.selected || {};
       const sid = sel.stream_id ||
         (/\/api\/stream\/(\d+)/.exec(en.sourceUrl || '') || [])[1];
-      if (!sid) return null;
-      if (!bv) return '/api/remux/' + sid; // audio-only problem
+      if (!sid) return { bad: true, serverPath: null };
+      if (!bv) return { bad: true, serverPath: '/api/remux/' + sid };
       const ok = await nvdxHevcSupported();
-      if (ok && !ba) return null; // decodable here + audio fine
-      return ok ? '/api/remux/' + sid
-                : '/api/transcode/' + sid + '?quality=1080p';
+      if (ok && !ba) return { bad: false, serverPath: null };
+      return { bad: true,
+               serverPath: ok ? '/api/remux/' + sid
+                              : '/api/transcode/' + sid + '?quality=1080p' };
     } catch (e) {
-      return null;
+      return { bad: false, serverPath: null };
     }
   }
 
   function playEntry(en) {
-    // Inline-first with server-side codec routing: when the source server
-    // is reachable and the item uses codecs Chromium cannot play (HEVC
-    // video, DTS/TrueHD/E-AC3/AC3 audio) we stream it through the
-    // server's remux/transcode endpoints instead of the cached file.
-    // Otherwise the cached file plays directly. A failing compatibility
-    // stream falls back to the local file, then to the system player.
+    // Inline-first with bundled-mpv handoff: titles whose codecs Chromium
+    // cannot play (HEVC video, DTS/TrueHD/E-AC3/AC3 audio) go to the
+    // bundled mpv on the CACHED FILE when available (original quality,
+    // hardware decode, works offline). Without mpv: the server's
+    // remux/transcode stream, then direct local playback, then system
+    // player — the v0.1.2 chain.
     ipcRenderer.invoke('cache:remote-play', en.id).then((localUrl) => {
       if (!localUrl) { showNote('File is no longer in the cache.'); return; }
-      routeCachedEntry(en).then((serverPath) => {
-        let url = localUrl;
-        let viaServer = false;
-        if (serverPath && en.serverUrl) {
-          try {
-            url = new URL(serverPath, en.serverUrl).href;
-            viaServer = url !== localUrl;
-          } catch (e) { url = localUrl; viaServer = false; }
+      routeCachedEntry(en).then((route) => {
+        if (route && route.bad && en.path) {
+          ipcRenderer.invoke('nvdx:play-external',
+              { path: en.path, title: en.name })
+            .then((r) => {
+              if (r && r.ok) {
+                nvdxToast('\u25b6 Playing "' + (en.name || 'file') + '" in mpv');
+                try {
+                  const b = document.querySelector('.nvdx-cache-back');
+                  if (b) b.click(); // leave the cache player behind mpv
+                } catch (e) { /* cosmetic */ }
+                return;
+              }
+              playLocalOrServer(en, localUrl, route);
+            }, () => playLocalOrServer(en, localUrl, route));
+          return;
         }
-        buildPlayer(en, url, localUrl, viaServer);
-      }, () => buildPlayer(en, localUrl, localUrl, false));
+        playLocalOrServer(en, localUrl, route);
+      }, () => playLocalOrServer(en, localUrl, null));
     }).catch(() => { /* ignore */ });
+  }
+
+  function playLocalOrServer(en, localUrl, route) {
+    const serverPath = (route && route.serverPath) || null;
+    let url = localUrl;
+    let viaServer = false;
+    if (serverPath && en.serverUrl) {
+      try {
+        url = new URL(serverPath, en.serverUrl).href;
+        viaServer = url !== localUrl;
+      } catch (e) { url = localUrl; viaServer = false; }
+    }
+    buildPlayer(en, url, localUrl, viaServer);
   }
 
   function buildPlayer(en, url, localUrl, viaServer) {
@@ -629,6 +653,58 @@ function buildCachePill() {
     wrap.appendChild(back);
     body.appendChild(wrap);
   }
+
+  // ---- bundled-mpv handoff bridge ----------------------------------------
+  // The page-world router (lib/codec-router-page.js) dispatches
+  // 'nvdx-external-play' for incompatible titles; we answer with
+  // 'nvdx-external-play-ack' once the main process confirms mpv spawned.
+  // No ack (or ok:false) -> the router keeps its in-app remux/transcode
+  // compatibility stream as the fallback.
+  function nvdxToast(msg) {
+    try {
+      const t = document.createElement('div');
+      t.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);' +
+        'z-index:99999;padding:10px 16px;border-radius:8px;background:rgba(20,20,24,.95);' +
+        'border:1px solid rgba(255,255,255,.15);color:#eee;font-size:13px;' +
+        'box-shadow:0 4px 18px rgba(0,0,0,.5);max-width:80vw;';
+      t.textContent = msg;
+      document.body.appendChild(t);
+      setTimeout(() => { try { t.remove(); } catch (e) { /* gone */ } }, 12000);
+    } catch (e) { /* cosmetic */ }
+  }
+
+  window.addEventListener('nvdx-external-play', (ev) => {
+    const d = (ev && ev.detail) || {};
+    const ack = (ok, reason) => {
+      try {
+        window.dispatchEvent(new CustomEvent('nvdx-external-play-ack', {
+          detail: { id: d.id, ok: !!ok, reason: reason || null },
+        }));
+      } catch (e) { /* router times out and falls back */ }
+    };
+    if (!d.url && !d.path) { ack(false, 'no-target'); return; }
+    ipcRenderer.invoke('nvdx:play-external', {
+      url: d.url || undefined,
+      path: d.path || undefined,
+      title: d.title,
+      startSec: d.startSec,
+    }).then((r) => {
+      if (r && r.ok) {
+        ack(true);
+        nvdxToast('\u25b6 Playing "' + (d.title || 'title') + '" in mpv');
+        try { if (typeof closePlayer === 'function') closePlayer(); }
+        catch (e) { /* no player was open */ }
+      } else {
+        ack(false, r && r.reason);
+      }
+    }, () => ack(false, 'ipc-error'));
+  });
+
+  ipcRenderer.on('nvdx:external-failed', (_e, info) => {
+    nvdxToast('mpv exited unexpectedly' +
+      (info && info.code != null ? ' (code ' + info.code + ')' : '') +
+      ' — press play again, or use "Open in default player".');
+  });
 
   // Chips are best-effort: rebuilt from scratch on every refresh so
   // removals and SPA re-renders never leave a stale "cached" marker.
@@ -711,6 +787,11 @@ if (location.protocol === 'file:') {
     },
     cache: {
       openDir: () => ipcRenderer.invoke('cache:openDir'),
+    },
+    external: {
+      play: (spec) => ipcRenderer.invoke('nvdx:play-external', spec),
+      stop: () => ipcRenderer.invoke('nvdx:stop-external'),
+      state: () => ipcRenderer.invoke('nvdx:external-state'),
     },
     server: {
       reload: () => ipcRenderer.invoke('server:reload'),

@@ -18,6 +18,8 @@ ARCH=$(uname -m)
 UNPACKED="$ROOT/dist/linux-unpacked"
 OUT="$ROOT/dist/N0VAPlex-Desktop-${VERSION}.${ARCH}.rpm"
 
+bash scripts/fetch-mpv.sh
+
 if [ ! -x "$UNPACKED/novaplex-desktop" ]; then
   echo "==> dist/linux-unpacked missing; building dir target"
   npx electron-builder --linux dir

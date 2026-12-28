@@ -15,6 +15,7 @@ const config = require('./lib/config');
 const { CacheStore } = require('./lib/cache-store');
 const { RangeServer } = require('./lib/range-server');
 const { DownloadTracker } = require('./lib/downloads');
+const externalPlayer = require('./lib/external-player');
 
 // Page-world codec router injected into the server page by
 // createMainWindow (see the file header for what/why). Read once at
@@ -280,6 +281,7 @@ function registerIpc() {
     return store.scan().map((en) => ({
       id: en.id,
       name: en.name,
+      path: en.path,
       size: en.size,
       mtime: en.mtime,
       ext: en.ext,
@@ -298,6 +300,18 @@ function registerIpc() {
     openLocalWindow('library');
     return true;
   });
+
+  // ---- bundled-mpv playback handoff (src/lib/external-player.js) ----------
+  externalPlayer.setNotifier((info) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('nvdx:external-failed', info);
+    }
+  });
+  ipcMain.handle('nvdx:play-external', (_e, spec) =>
+    externalPlayer.playExternal(spec || {}));
+  ipcMain.handle('nvdx:external-state', () => externalPlayer.state());
+  ipcMain.handle('nvdx:stop-external', () => externalPlayer.stopExternal());
+  app.on('before-quit', () => externalPlayer.stopExternal());
 
   ipcMain.handle('window:open', (_e, kind) => { openLocalWindow(kind); return true; });
   ipcMain.handle('server:reload', () => { if (mainWindow) loadServer(mainWindow); return true; });

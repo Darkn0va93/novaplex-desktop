@@ -24,6 +24,13 @@
 //   - HEVC video this machine CAN decode              -> kept (remux
 //       only when audio also needs fixing)
 //
+//   - bad codecs + bundled mpv available                -> mpv handoff
+//       the ORIGINAL stream plays in the bundled mpv (native HEVC/
+//       DTS/TrueHD decode, hardware-accelerated, no server CPU; offline
+//       cache files go straight to mpv from the preload side); the
+//       rewrites below are the fallback when mpv is unavailable
+//       (NVDX_NO_MPV=1, or no binary found).
+//
 // Every endpoint already exists on the N0VAPlex server (routes.py);
 // nothing here changes server code. Any failure (decision fetch, parse,
 // MediaCapabilities) falls through to the original startPlayback() call
@@ -94,6 +101,54 @@
     return decisionCache[url];
   }
 
+  var extSeq = 0;
+
+  function startSecOf(url, offsetSec, pendingSeek) {
+    var tm = /[?&]t=([\d.]+)/.exec(url);
+    return tm ? parseFloat(tm[1])
+      : (offsetSec > 0 ? offsetSec : (pendingSeek > 0 ? pendingSeek : 0));
+  }
+
+  // Bundled-mpv handoff: ask the desktop shell (preload bridge) to play
+  // the ORIGINAL stream in mpv instead of the in-app compatibility
+  // rewrite. Resolves true when mpv took the title; false (timeout /
+  // no-mpv) means "fall back to the rewrite".
+  function tryExternal(url, offsetSec, pendingSeek) {
+    return new Promise(function (resolve) {
+      var id = 'nvdx-ext-' + (++extSeq);
+      var settled = false;
+      var timer = null;
+      function done(ok) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.removeEventListener('nvdx-external-play-ack', onAck);
+        resolve(!!ok);
+      }
+      function onAck(ev) {
+        var d = (ev && ev.detail) || {};
+        if (String(d.id) !== id) return;
+        done(d.ok);
+      }
+      timer = setTimeout(function () { done(false); }, 700);
+      window.addEventListener('nvdx-external-play-ack', onAck);
+      var title = 'N0VAPlex';
+      try {
+        title = (player && player.ctx &&
+                 (player.ctx.title || player.ctx.itemTitle)) ||
+                document.title || 'N0VAPlex';
+      } catch (e) { /* cosmetic */ }
+      window.dispatchEvent(new CustomEvent('nvdx-external-play', {
+        detail: {
+          id: id,
+          url: location.origin + url,
+          title: String(title).slice(0, 160),
+          startSec: startSecOf(url, offsetSec, pendingSeek),
+        },
+      }));
+    });
+  }
+
   // Returns {url, mode, note} for a rewritten playback, or null to keep
   // the original startPlayback() call untouched.
   function compatibilityPath(decision, ctx, mode, url, offsetSec, pendingSeek) {
@@ -111,10 +166,7 @@
     if (!sid && !epId) return Promise.resolve(null);
 
     // Preserve resume offset + audio-track pick from the original URL.
-    var tm = /[?&]t=([\d.]+)/.exec(url);
-    var tSec = tm ? parseFloat(tm[1])
-      : (offsetSec > 0 ? offsetSec
-         : (pendingSeek > 0 ? pendingSeek : 0));
+    var tSec = startSecOf(url, offsetSec, pendingSeek);
     var am = /[?&]audio=(\d+)/.exec(url);
     var aParam = am ? '&audio=***' : '';
 
@@ -204,10 +256,18 @@
           decision, ctx, mode, url, offsetSec, pendingSeek
         ).then(function (out) {
           if (!out) return orig.apply(self, args);
-          try {
-            if (typeof toast === 'function') toast(out.note);
-          } catch (e) { /* cosmetic only */ }
-          return orig.call(self, out.url, out.mode, offsetSec, pendingSeek);
+          // Prefer the bundled-mpv handoff on the ORIGINAL stream; the
+          // in-app compatibility rewrite is the fallback.
+          return tryExternal(url, offsetSec, pendingSeek).then(
+            function (handled) {
+              if (handled) return;
+              try {
+                if (typeof toast === 'function') toast(out.note);
+              } catch (e) { /* cosmetic only */ }
+              return orig.call(self, out.url, out.mode, offsetSec, pendingSeek);
+            },
+            function () { return orig.apply(self, args); }
+          );
         }, function () { return orig.apply(self, args); });
       };
 
