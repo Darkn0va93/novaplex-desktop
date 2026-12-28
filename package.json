@@ -2,7 +2,7 @@
   "name": "novaplex-desktop",
   "productName": "N0VAPlex Desktop",
   "version": "0.1.0",
-  "description": "N0VAPlex desktop client for Linux — browse, play, download and cache media locally. Packaged as an AppImage.",
+  "description": "N0VAPlex desktop client for Linux — browse, play, download and cache media locally. Packaged as an AppImage and RPM.",
   "main": "src/main.js",
   "author": "Darkn0va93 / Hermes",
   "license": "MIT",
@@ -10,10 +10,12 @@
     "type": "git",
     "url": "https://git.example.com/novaplex-desktop.git"
   },
+  "homepage": "https://git.example.com/novaplex-desktop",
   "scripts": {
     "start": "electron src/main.js",
     "dist": "electron-builder --linux AppImage",
-    "build": "electron-builder --linux AppImage"
+    "build": "electron-builder --linux AppImage",
+    "dist:rpm": "bash scripts/build-rpm.sh"
   },
   "devDependencies": {
     "electron": "^33.4.11",

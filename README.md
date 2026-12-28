@@ -1,6 +1,6 @@
 # N0VAPlex Desktop
 
-A Linux desktop client for [N0VAPlex](https://git.example.com/novaplex), packaged as a self-contained **AppImage**. It wraps the N0VAPlex web UI in a native window and adds desktop-grade media handling:
+A Linux desktop client for [N0VAPlex](https://git.example.com/novaplex), packaged as a self-contained **AppImage** or **RPM**. It wraps the N0VAPlex web UI in a native window and adds desktop-grade media handling:
 
 - **Managed local media cache** — downloads are intercepted and stored in a configurable cache folder (default `~/Videos/N0VAPlex`) instead of a Save-As dialog.
 - **Download manager** — live progress, speed, ETA, and cancel for every download.
@@ -27,6 +27,18 @@ npm install
 ```
 
 The artifact lands in `dist/N0VAPlex Desktop-<version>.AppImage`.
+
+### RPM
+
+```bash
+npm run dist:rpm          # or: ./scripts/build-rpm.sh
+```
+
+The artifact lands in `dist/N0VAPlex-Desktop-<version>.<arch>.rpm`. It installs to `/opt/novaplex-desktop` with a `/usr/bin/novaplex-desktop` launcher, desktop entry, and icon. The RPM is built directly with `rpmbuild` (electron-builder's bundled fpm is incompatible with rpm ≥ 6 buildroots and Fedora ≥ 38's libcrypt).
+
+```bash
+sudo rpm -i "dist/N0VAPlex-Desktop-0.1.0.x86_64.rpm"
+```
 
 ## Run
 
@@ -64,6 +76,7 @@ src/
     error.*          "server unreachable" page
 build/icon.svg       app icon source (rasterized to build/icon.png)
 scripts/build-appimage.sh
+scripts/build-rpm.sh       RPM via system rpmbuild (fpm-free)
 ```
 
 ### Smoke test
