@@ -30,7 +30,6 @@ function sanitizeName(name) {
 
 function uniquePath(dir, name) {
   const ext = path.extname(name);
-  const base = path.slice ? name : name; // keep simple
   const stem = name.slice(0, name.length - ext.length) || name;
   let candidate = path.join(dir, name);
   let n = 1;
