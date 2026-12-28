@@ -75,6 +75,9 @@ function baseWindowOpts(extra) {
     title: 'N0VAPlex Desktop',
     icon: icon(),
     backgroundColor: '#000000',
+    // Hide the native menu bar (white File/View/Help strip on Linux);
+    // Alt still reveals it, accelerators keep working.
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
