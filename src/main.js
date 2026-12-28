@@ -173,7 +173,7 @@ function buildTray() {
       { label: 'Quit', click: () => app.quit() },
     ]));
   } catch (_) {
-    tray = null; // no system tray on this desktop — menu bar still works
+    tray = null; // no system tray on this desktop — windows open via global shortcuts instead
   }
 }
 
