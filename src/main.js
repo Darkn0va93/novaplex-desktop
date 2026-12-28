@@ -75,6 +75,10 @@ function baseWindowOpts(extra) {
     title: 'N0VAPlex Desktop',
     icon: icon(),
     backgroundColor: '#000000',
+    // Frameless (user ruling 2026-12-28): the light native title bar is gone.
+    // A dark custom title bar is injected by preload.js into every page
+    // (drag region + minimize/maximize/close). Do not re-enable frame:true.
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -225,6 +229,18 @@ function registerIpc() {
 
   ipcMain.handle('window:open', (_e, kind) => { openLocalWindow(kind); return true; });
   ipcMain.handle('server:reload', () => { if (mainWindow) loadServer(mainWindow); return true; });
+
+  // Frameless window chrome (custom title bar injected by preload.js).
+  ipcMain.on('window:minimize', (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender); if (w) w.minimize();
+  });
+  ipcMain.on('window:toggle-maximize', (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender); if (!w) return;
+    if (w.isMaximized()) w.unmaximize(); else w.maximize();
+  });
+  ipcMain.on('window:close', (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender); if (w) w.close();
+  });
 }
 
 function pushDownloads(snapshot) {
