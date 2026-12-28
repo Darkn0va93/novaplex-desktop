@@ -41,25 +41,24 @@ function uniquePath(dir, name) {
 }
 
 function tryUrl(item) {
-  for (const fn of ['getDownloadURL', 'getOriginalUrl', 'getUrl']) {
+  // Electron's DownloadItem exposes getURL() and getURLChain(): string[].
+  // The original probe list used names that do not exist in any Electron
+  // (getDownloadURL / getOriginalUrl / getUrl — wrong case for getURL), so
+  // every probe was skipped and every sidecar got sourceUrl: null.
+  for (const fn of ['getURL', 'getURLChain', 'getDownloadURL', 'getOriginalUrl', 'getUrl']) {
     try {
       if (typeof item[fn] === 'function') {
-        const u = item[fn]();
-        if (u) return u;
+        const v = item[fn]();
+        if (typeof v === 'string' && v) return v;
+        // getURLChain() (where present) returns the redirect hops; take the last.
+        if (Array.isArray(v) && v.length) {
+          const last = v[v.length - 1];
+          const u = typeof last === 'string' ? last : (last && last.url);
+          if (typeof u === 'string' && u) return u;
+        }
       }
     } catch (_) { /* method not present in this Electron */ }
   }
-  // getUrlChain() (where present) returns a list of {url} hops; take the last.
-  try {
-    if (typeof item.getUrlChain === 'function') {
-      const chain = item.getUrlChain();
-      if (Array.isArray(chain) && chain.length) {
-        const last = chain[chain.length - 1];
-        const u = typeof last === 'string' ? last : (last && last.url);
-        if (u) return u;
-      }
-    }
-  } catch (_) { /* not available */ }
   return null;
 }
 

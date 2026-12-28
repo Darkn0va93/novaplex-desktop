@@ -230,9 +230,7 @@ function registerIpc() {
   });
   ipcMain.handle('library:remove', (_e, id) => {
     const ok = store.delete(id);
-    if (ok && libraryWin && !libraryWin.isDestroyed()) {
-      libraryWin.webContents.send('cache:changed');
-    }
+    if (ok) notifyCacheChanged();
     return ok;
   });
   ipcMain.handle('library:playUrl', (_e, id) => rangeServer.mediaUrl(id));
@@ -246,6 +244,38 @@ function registerIpc() {
     return !!entry;
   });
   ipcMain.handle('cache:openDir', () => shell.openPath(cfg.cacheDir));
+
+  // ---- cache visibility inside the wrapped web UI ------------------------
+  // The desktop shell injects a "Cache" pill + overlay + badges into the
+  // server's own pages (see preload.js). These handlers answer ONLY for
+  // frames of the configured server's origin, so no other page ever sees
+  // cache data or can drive the local range server.
+  ipcMain.handle('cache:remote-status', (e) => {
+    if (!senderIsServerPage(e)) return { isServerPage: false, count: 0 };
+    return { isServerPage: true, count: store.scan().length };
+  });
+  ipcMain.handle('cache:remote-list', (e) => {
+    if (!senderIsServerPage(e)) return [];
+    return store.scan().map((en) => ({
+      id: en.id,
+      name: en.name,
+      size: en.size,
+      mtime: en.mtime,
+      ext: en.ext,
+      downloadedAt: (en.meta && en.meta.downloadedAt) || null,
+      server: hostOf(en.meta && en.meta.serverUrl),
+      sourceUrl: (en.meta && en.meta.sourceUrl) || null,
+    }));
+  });
+  ipcMain.handle('cache:remote-play', (e, id) => {
+    if (!senderIsServerPage(e)) return null;
+    return store.resolve(id) ? rangeServer.mediaUrl(id) : null;
+  });
+  ipcMain.handle('cache:remote-open-library', (e) => {
+    if (!senderIsServerPage(e)) return false;
+    openLocalWindow('library');
+    return true;
+  });
 
   ipcMain.handle('window:open', (_e, kind) => { openLocalWindow(kind); return true; });
   ipcMain.handle('server:reload', () => { if (mainWindow) loadServer(mainWindow); return true; });
@@ -274,6 +304,66 @@ function pushDownloads(snapshot) {
   }
 }
 
+// Cache changed (download landed / entry removed): refresh both the library
+// window and the cache pill injected into the wrapped web UI.
+function notifyCacheChanged() {
+  if (libraryWin && !libraryWin.isDestroyed()) {
+    libraryWin.webContents.send('cache:changed');
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('cache:changed');
+  }
+}
+
+// True only when the sender is the main window showing the configured
+// server's page — the gate for the cache:remote-* handlers.
+function senderIsServerPage(e) {
+  try {
+    if (!mainWindow || e.sender !== mainWindow.webContents) return false;
+    return new URL(e.sender.getURL()).origin === new URL(cfg.serverUrl).origin;
+  } catch (_) {
+    return false;
+  }
+}
+
+function hostOf(u) {
+  try { return u ? new URL(u).host : ''; } catch (_) { return ''; }
+}
+
+// The N0VAPlex server page ships a strict CSP (media-src 'self' blob:) that
+// blocks the local range server's origin, so inline <video> playback of
+// cached files fails inside the wrapped UI. Rewrite the CSP header of the
+// configured server origin only, adding the range server origin to
+// media-src/connect-src. No server code is touched — this is a session-level
+// header rewrite done by the desktop shell.
+function patchServerCsp() {
+  let serverOrigin = '';
+  try { serverOrigin = new URL(cfg.serverUrl).origin; } catch (_) { return; }
+  const { session } = require('electron');
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls: [serverOrigin + '/*'] },
+    (details, callback) => {
+      try {
+        const headers = details.responseHeaders;
+        const key = Object.keys(headers).find(
+          (k) => k.toLowerCase() === 'content-security-policy');
+        if (key && rangeServer) {
+          let csp = Array.isArray(headers[key]) ? headers[key].join('; ') : String(headers[key]);
+          if (!csp.includes('nvdx-csp')) {
+            const range = rangeServer.baseUrl();
+            csp = csp
+              .replace(/media-src([^;]*);/, (m, g) => `media-src${g} ${range}; /* nvdx-csp */`)
+              .replace(/connect-src([^;]*);/, (m, g) => `connect-src${g} ${range};`);
+            headers[key] = [csp];
+          }
+        }
+        callback({ responseHeaders: headers });
+      } catch (_) {
+        callback({});
+      }
+    });
+}
+
 // ---------------------------------------------------------------- lifecycle
 app.whenReady().then(async () => {
   config.init(app);
@@ -291,6 +381,7 @@ app.whenReady().then(async () => {
   store = new CacheStore(() => cfg.cacheDir);
   rangeServer = new RangeServer(store);
   await rangeServer.start();
+  patchServerCsp();
 
   tracker = new DownloadTracker({
     getCacheDir: () => cfg.cacheDir,
@@ -298,10 +389,9 @@ app.whenReady().then(async () => {
     store,
     onChange: pushDownloads,
     onComplete: () => {
-      // A download landed in the cache — refresh any open library window.
-      if (libraryWin && !libraryWin.isDestroyed()) {
-        libraryWin.webContents.send('cache:changed');
-      }
+      // A download landed in the cache — refresh the library window and
+      // the cache pill inside the web UI.
+      notifyCacheChanged();
     },
   });
   tracker.attach(session_default());

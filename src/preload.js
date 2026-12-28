@@ -138,10 +138,394 @@ function injectChrome() {
   } catch (_) { /* never break the host page over window chrome */ }
 }
 
+// ------------------------------------------------- cache visibility (server pages)
+// Ruling 2026-12-28: cached downloads must be visible inside the wrapped web
+// UI, not only in the separate library window. On the configured server's
+// pages the shell injects:
+//   - a "Cache" pill (live count) into #pillnav, opening an overlay that
+//     lists every cached video with Play (local range server) and
+//     show-in-folder, plus links to the cache folder / library window;
+//   - best-effort "cached" chips: on the element a download was started
+//     from (click-context pairing) and on episode rows whose SxxExx + name
+//     matches a cached filename.
+// Isolated world, DOM only — page JS is never touched, and main.js answers
+// the cache:remote-* calls only for frames of the server's own origin.
+function injectCacheUi() {
+  if (location.protocol === 'file:') return; // local windows ship their own library UI
+  ipcRenderer.invoke('cache:remote-status').then((st) => {
+    if (!st || !st.isServerPage) return;
+    whenPillnav(buildCachePill);
+  }).catch(() => { /* handler absent — nothing to show */ });
+}
+
+function whenPillnav(cb) {
+  const nav = document.getElementById('pillnav');
+  if (nav) { cb(nav); return; }
+  // index.html carries #pillnav; give a slow load a chance, then give up
+  // (login.html & friends never grow one).
+  const mo = new MutationObserver(() => {
+    const nav = document.getElementById('pillnav');
+    if (nav) { mo.disconnect(); cb(nav); }
+  });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+  setTimeout(() => mo.disconnect(), 15000);
+}
+
+function nvdxInjectStyle() {
+  if (document.getElementById('nvdx-cache-style')) return;
+  const style = document.createElement('style');
+  style.id = 'nvdx-cache-style';
+  style.textContent = [
+    '.nvdx-cache-pill { position: relative; }',
+    '.nvdx-cache-count {',
+    '  position: absolute; top: 1px; right: -2px;',
+    '  min-width: 17px; height: 17px; padding: 0 4px; box-sizing: border-box;',
+    '  border-radius: 9px;',
+    '  background: var(--accent, #6d28d9); color: #fff;',
+    '  font-size: 10px; font-weight: 700; line-height: 17px; text-align: center;',
+    '  box-shadow: 0 0 0 2px var(--s1, #181818); pointer-events: none;',
+    '}',
+    '.nvdx-cache-chip {',
+    '  display: inline-block; margin-left: 6px; padding: 1px 7px;',
+    '  border-radius: 999px; vertical-align: middle;',
+    '  background: rgba(139, 92, 246, .15);',
+    '  border: 1px solid rgba(139, 92, 246, .4);',
+    '  color: var(--accent-hi, #8b5cf6);',
+    '  font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;',
+    '  white-space: nowrap; pointer-events: none;',
+    '}',
+    '.nvdx-cache-overlay {',
+    '  position: fixed; inset: 0; z-index: 200;',
+    '  display: flex; align-items: center; justify-content: center;',
+    '  background: rgba(0, 0, 0, .55);',
+    '  font-family: var(--font, system-ui, sans-serif);',
+    '}',
+    '.nvdx-cache-overlay[hidden] { display: none; }',
+    '.nvdx-cache-panel {',
+    '  width: min(600px, calc(100vw - 40px)); max-height: min(72vh, 680px);',
+    '  display: flex; flex-direction: column; overflow: hidden;',
+    '  background: var(--s1, #181818); color: var(--t1, #f3f2f3);',
+    '  border: 1px solid var(--s3, #2b2b34); border-radius: 14px;',
+    '  box-shadow: 0 18px 60px rgba(0, 0, 0, .55);',
+    '}',
+    '.nvdx-cache-head {',
+    '  display: flex; align-items: center; gap: 10px;',
+    '  padding: 14px 16px; border-bottom: 1px solid var(--s3, #2b2b34);',
+    '}',
+    '.nvdx-cache-title { font-size: 15px; font-weight: 700; }',
+    '.nvdx-cache-sub { color: var(--muted, #93a1ae); font-size: 12px; }',
+    '.nvdx-cache-x {',
+    '  margin-left: auto; width: 30px; height: 30px;',
+    '  border: 0; border-radius: 8px; background: transparent;',
+    '  color: var(--muted, #93a1ae); font-size: 18px; line-height: 1; cursor: pointer;',
+    '}',
+    '.nvdx-cache-x:hover { background: var(--s3, #2b2b34); color: var(--t1, #f3f2f3); }',
+    '.nvdx-cache-body { overflow-y: auto; padding: 8px 0; }',
+    '.nvdx-cache-empty { padding: 26px 18px; text-align: center; color: var(--muted, #93a1ae); font-size: 13px; }',
+    '.nvdx-cache-row { display: flex; align-items: center; gap: 10px; padding: 9px 16px; }',
+    '.nvdx-cache-row:hover { background: var(--s2, #242424); }',
+    '.nvdx-cache-txt { flex: 1; min-width: 0; }',
+    '.nvdx-cache-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }',
+    '.nvdx-cache-meta { margin-top: 2px; color: var(--muted, #93a1ae); font-size: 11px; }',
+    '.nvdx-cache-btn {',
+    '  flex: 0 0 auto; padding: 6px 12px;',
+    '  border: 1px solid var(--s3, #2b2b34); border-radius: 999px;',
+    '  background: transparent; color: var(--t1, #f3f2f3);',
+    '  font-size: 12px; cursor: pointer;',
+    '}',
+    '.nvdx-cache-btn:hover { border-color: var(--accent-hi, #8b5cf6); color: var(--accent-hi, #8b5cf6); }',
+    '.nvdx-cache-foot { display: flex; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--s3, #2b2b34); }',
+    '.nvdx-cache-player { padding: 0 16px 12px; }',
+    '.nvdx-cache-player video { width: 100%; max-height: 46vh; display: block; background: #000; }',
+    '.nvdx-cache-back { margin-top: 10px; }',
+  ].join('\n');
+  (document.head || document.documentElement).appendChild(style);
+}
+
+function nvdxFmtSize(n) {
+  if (typeof n !== 'number' || !isFinite(n) || n < 0) return '';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0; let v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i += 1; }
+  return (v >= 10 || i === 0 ? String(Math.round(v)) : v.toFixed(1)) + ' ' + u[i];
+}
+
+function nvdxSameUrl(a, b) {
+  try {
+    const ua = new URL(a, location.href);
+    const ub = new URL(b, location.href);
+    return ua.pathname === ub.pathname && ua.search === ub.search;
+  } catch (_) {
+    return a === b;
+  }
+}
+
+function buildCachePill() {
+  if (document.querySelector('.nvdx-cache-pill')) return; // idempotent
+  const nav = document.getElementById('pillnav');
+  if (!nav) return;
+  nvdxInjectStyle();
+
+  const pill = document.createElement('button');
+  pill.type = 'button';
+  pill.className = 'pill nvdx-cache-pill';
+  pill.title = 'Media cache';
+  pill.setAttribute('aria-label', 'Media cache');
+  pill.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>' +
+    '<span class="nvdx-cache-count" hidden></span>';
+  const health = document.getElementById('nav-health');
+  if (health) nav.insertBefore(pill, health);
+  else nav.appendChild(pill);
+
+  // --- overlay ------------------------------------------------------------
+  const overlay = document.createElement('div');
+  overlay.className = 'nvdx-cache-overlay';
+  overlay.hidden = true;
+  overlay.innerHTML =
+    '<div class="nvdx-cache-panel" role="dialog" aria-label="Media cache">' +
+      '<div class="nvdx-cache-head">' +
+        '<span class="nvdx-cache-title">Media cache</span>' +
+        '<span class="nvdx-cache-sub"></span>' +
+        '<button type="button" class="nvdx-cache-x" title="Close" aria-label="Close">&times;</button>' +
+      '</div>' +
+      '<div class="nvdx-cache-body"></div>' +
+      '<div class="nvdx-cache-foot">' +
+        '<button type="button" class="nvdx-cache-btn" data-act="folder">Open cache folder</button>' +
+        '<button type="button" class="nvdx-cache-btn" data-act="library">Open library window</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(overlay);
+  const body = overlay.querySelector('.nvdx-cache-body');
+  const sub = overlay.querySelector('.nvdx-cache-sub');
+
+  let entries = [];
+  let pendingCtx = null; // { el, url, ts } — download started from a visible element
+  let dlCtx = null;      // { el, ts }      — download button pressed, menu not committed yet
+
+  const closeOverlay = () => { overlay.hidden = true; };
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeOverlay(); });
+  overlay.querySelector('.nvdx-cache-x').addEventListener('click', closeOverlay);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !overlay.hidden) closeOverlay();
+  });
+  overlay.querySelector('[data-act="folder"]').addEventListener('click', () => {
+    ipcRenderer.invoke('cache:openDir').catch(() => {});
+  });
+  overlay.querySelector('[data-act="library"]').addEventListener('click', () => {
+    ipcRenderer.invoke('cache:remote-open-library').catch(() => {});
+    closeOverlay();
+  });
+  pill.addEventListener('click', () => {
+    if (overlay.hidden) { overlay.hidden = false; renderList(); } else { closeOverlay(); }
+  });
+
+  // --- click-context pairing (best-effort "just downloaded" chip) ---------
+  // triggerDownload() clicks a transient <a href="...?download=1">, so the
+  // URL is only visible on that synthetic click; the element the user
+  // started from was captured when the download button/menu was pressed.
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    const dlBtn = t.closest('.ep-dl, #btn-download');
+    if (dlBtn) {
+      const host = dlBtn.closest('.ep') || dlBtn.closest('.card[data-item-id]');
+      dlCtx = host ? { el: host, ts: Date.now() } : null;
+      return;
+    }
+    if (t.tagName === 'A' && /download=1/.test(t.href || '') &&
+        dlCtx && Date.now() - dlCtx.ts < 10000) {
+      pendingCtx = { el: dlCtx.el, url: t.href, ts: Date.now() };
+      dlCtx = null;
+    }
+  }, true);
+
+  const setCount = (n) => {
+    const badge = pill.querySelector('.nvdx-cache-count');
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.hidden = !(n > 0);
+    pill.title = n > 0
+      ? 'Media cache — ' + n + ' video' + (n === 1 ? '' : 's') + ' cached'
+      : 'Media cache — empty';
+  };
+
+  const refresh = () => {
+    ipcRenderer.invoke('cache:remote-list').then((list) => {
+      entries = Array.isArray(list) ? list : [];
+      setCount(entries.length);
+      if (!overlay.hidden) renderList();
+      applyChips();
+    }).catch(() => { /* shell mid-restart — next event retries */ });
+  };
+
+  ipcRenderer.on('cache:changed', refresh);
+  window.addEventListener('hashchange', () => { setTimeout(refresh, 400); }); // SPA re-render settle
+  refresh();
+
+  function renderList() {
+    body.innerHTML = '';
+    sub.textContent = entries.length ? String(entries.length) + ' cached' : '';
+    if (!entries.length) {
+      const p = document.createElement('div');
+      p.className = 'nvdx-cache-empty';
+      p.textContent = 'Nothing cached yet — use the download button on any title.';
+      body.appendChild(p);
+      return;
+    }
+    for (const en of entries) {
+      const row = document.createElement('div');
+      row.className = 'nvdx-cache-row';
+      const txt = document.createElement('div');
+      txt.className = 'nvdx-cache-txt';
+      const nm = document.createElement('div');
+      nm.className = 'nvdx-cache-name';
+      nm.textContent = en.name || en.id;
+      nm.title = en.name || '';
+      const meta = document.createElement('div');
+      meta.className = 'nvdx-cache-meta';
+      const bits = [nvdxFmtSize(en.size)];
+      if (en.downloadedAt) {
+        const d = new Date(en.downloadedAt);
+        if (!isNaN(d.getTime())) {
+          bits.push(d.toLocaleDateString() + ' ' +
+            d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        }
+      }
+      if (en.server) bits.push(en.server);
+      meta.textContent = bits.filter(Boolean).join(' · ');
+      txt.appendChild(nm);
+      txt.appendChild(meta);
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'nvdx-cache-btn';
+      play.textContent = 'Play';
+      play.addEventListener('click', () => playEntry(en));
+      const folder = document.createElement('button');
+      folder.type = 'button';
+      folder.className = 'nvdx-cache-btn';
+      folder.textContent = 'Show in folder';
+      folder.addEventListener('click', () => {
+        ipcRenderer.invoke('library:showInFolder', en.id).catch(() => {});
+      });
+      row.appendChild(txt);
+      row.appendChild(play);
+      row.appendChild(folder);
+      body.appendChild(row);
+    }
+  }
+
+  const INLINE_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogg', '.ogv',
+    '.mp3', '.m4a', '.aac', '.flac', '.wav', '.opus']);
+
+  function showNote(text) {
+    body.innerHTML = '';
+    const wrap = document.createElement('div');
+    wrap.className = 'nvdx-cache-player';
+    const p = document.createElement('div');
+    p.className = 'nvdx-cache-empty';
+    p.textContent = text;
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'nvdx-cache-btn nvdx-cache-back';
+    back.textContent = '← Back';
+    back.addEventListener('click', () => renderList());
+    wrap.appendChild(p);
+    wrap.appendChild(back);
+    body.appendChild(wrap);
+  }
+
+  function playEntry(en) {
+    const ext = String(en.ext || '').toLowerCase();
+    if (ext && !INLINE_EXTS.has(ext)) {
+      // Chromium cannot demux mkv/avi/wmv/flv/ts containers — hand the
+      // file to the system player instead of showing a broken <video>.
+      ipcRenderer.invoke('library:openExternally', en.id).catch(() => {});
+      showNote((en.name || 'This file') + ' (' + ext +
+        ') cannot play inline — opened in your default player.');
+      return;
+    }
+    ipcRenderer.invoke('cache:remote-play', en.id).then((url) => {
+      if (!url) { showNote('File is no longer in the cache.'); return; }
+      body.innerHTML = '';
+      const wrap = document.createElement('div');
+      wrap.className = 'nvdx-cache-player';
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'nvdx-cache-btn nvdx-cache-back';
+      back.textContent = '← Back';
+      back.addEventListener('click', () => renderList());
+      const v = document.createElement('video');
+      v.controls = true;
+      v.autoplay = true;
+      v.src = url;
+      v.addEventListener('error', () => {
+        if (wrap.querySelector('.nvdx-cache-empty')) return;
+        const p = document.createElement('div');
+        p.className = 'nvdx-cache-empty';
+        p.textContent = 'Inline playback failed — use "Open library window" instead.';
+        wrap.insertBefore(p, wrap.firstChild);
+      });
+      wrap.appendChild(v);
+      wrap.appendChild(back);
+      body.appendChild(wrap);
+    }).catch(() => { /* ignore */ });
+  }
+
+  // Chips are best-effort: rebuilt from scratch on every refresh so
+  // removals and SPA re-renders never leave a stale "cached" marker.
+  function applyChips() {
+    document.querySelectorAll('.nvdx-cache-chip').forEach((c) => c.remove());
+
+    // 1) the element a download was started from, if it still resolves
+    //    to a cached entry (sourceUrl match, lenient on origin).
+    if (pendingCtx) {
+      if (Date.now() - pendingCtx.ts > 120000) {
+        pendingCtx = null;
+      } else {
+        const hit = entries.find((en) =>
+          en.sourceUrl && nvdxSameUrl(en.sourceUrl, pendingCtx.url));
+        if (hit) { addChip(pendingCtx.el); pendingCtx = null; }
+      }
+    }
+
+    // 2) episode rows whose SxxExx + name matches a cached filename.
+    const eps = document.querySelectorAll('.ep');
+    if (!eps.length) return;
+    for (const en of entries) {
+      const m = /\bS(\d{1,2})E(\d{1,2})\b/i.exec(en.name || '');
+      if (!m) continue;
+      const want = 'S' + String(+m[1]).padStart(2, '0') + 'E' + String(+m[2]).padStart(2, '0');
+      const fname = String(en.name || '').toLowerCase();
+      for (const ep of eps) {
+        if (ep.querySelector('.nvdx-cache-chip')) continue;
+        const numEl = ep.querySelector('.epnum');
+        if (!numEl) continue;
+        if ((numEl.textContent || '').trim().toUpperCase() !== want) continue;
+        const nameEl = ep.querySelector('.ename');
+        const ename = nameEl ? (nameEl.textContent || '').trim().toLowerCase() : '';
+        if (ename && fname.indexOf(ename) === -1) continue; // name must appear in the filename
+        addChip(ep);
+      }
+    }
+  }
+
+  function addChip(host) {
+    if (!host || !host.isConnected) return;
+    if (host.querySelector('.nvdx-cache-chip')) return; // idempotent
+    const chip = document.createElement('span');
+    chip.className = 'nvdx-cache-chip';
+    chip.textContent = 'cached';
+    chip.title = 'Cached locally by N0VAPlex Desktop';
+    const slot = host.querySelector('.esub') || host.querySelector('.meta') || host;
+    slot.appendChild(chip);
+  }
+}
+
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', injectChrome, { once: true });
+  document.addEventListener('DOMContentLoaded', () => { injectChrome(); injectCacheUi(); }, { once: true });
 } else {
   injectChrome();
+  injectCacheUi();
 }
 
 // ------------------------------------------------- nvdx bridge (file:// only)
