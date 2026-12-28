@@ -93,6 +93,7 @@ function createMainWindow() {
     width: 1440,
     height: 920,
   }));
+  attachFsEvents(mainWindow);
   loadServer(mainWindow);
 
   mainWindow.on('closed', () => { mainWindow = null; });
@@ -145,7 +146,26 @@ function openLocalWindow(kind) {
     },
   };
   const win = (creators[kind] || creators.downloads)();
+  if (!win.__nvdxFs) { win.__nvdxFs = true; attachFsEvents(win); }
   return win;
+}
+
+// Fullscreen support for every window (user request 2026-12-28): F11 toggles
+// (per-window via before-input-event — NOT a globalShortcut, so F11 keeps
+// working for other apps), and enter/leave is relayed to the renderer so the
+// injected title bar can hide/reveal itself and swap its icon.
+function attachFsEvents(win) {
+  win.on('enter-full-screen', () => {
+    if (!win.isDestroyed()) win.webContents.send('window:fullscreen-changed', true);
+  });
+  win.on('leave-full-screen', () => {
+    if (!win.isDestroyed()) win.webContents.send('window:fullscreen-changed', false);
+  });
+  win.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11' && !win.isDestroyed()) {
+      win.setFullScreen(!win.isFullScreen());
+    }
+  });
 }
 
 // ---------------------------------------------------------------- menu / tray
@@ -236,7 +256,12 @@ function registerIpc() {
   });
   ipcMain.on('window:toggle-maximize', (e) => {
     const w = BrowserWindow.fromWebContents(e.sender); if (!w) return;
+    if (w.isFullScreen()) return; // fullscreen owns the window; exit via F11 / the fs button
     if (w.isMaximized()) w.unmaximize(); else w.maximize();
+  });
+  ipcMain.on('window:toggle-fullscreen', (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender); if (!w) return;
+    w.setFullScreen(!w.isFullScreen());
   });
   ipcMain.on('window:close', (e) => {
     const w = BrowserWindow.fromWebContents(e.sender); if (w) w.close();

@@ -56,6 +56,14 @@ function injectChrome() {
       '.nvdx-tbar button:hover { background: rgba(255, 255, 255, 0.08); }',
       '.nvdx-tbar button.nvdx-tb-close:hover { background: #e81123; color: #fff; }',
       '.nvdx-tbar svg { width: 16px; height: 16px; display: block; }',
+      // Fullscreen (F11 / title-bar button): the bar slides away, the page
+      // reclaims its full height, and a mouse near the top edge reveals the
+      // bar again (nvdx-tbar-hover is toggled by the mousemove listener).
+      // Must come AFTER the nvdx-chrome rules: same specificity + !important.
+      'html.nvdx-fs body { padding-top: 0 !important; }',
+      'html.nvdx-fs #pillnav { top: 14px !important; }',
+      'html.nvdx-fs .nvdx-tbar { transform: translateY(-100%); opacity: 0; transition: transform .18s ease, opacity .18s ease; }',
+      'html.nvdx-fs.nvdx-tbar-hover .nvdx-tbar { transform: translateY(0); opacity: 1; }',
     ].join('\n');
     (document.head || document.documentElement).appendChild(style);
     document.documentElement.classList.add('nvdx-chrome');
@@ -69,6 +77,8 @@ function injectChrome() {
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>' +
       '<button class="nvdx-tb-max" title="Maximize" aria-label="Maximize">' +
         '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>' +
+      '<button class="nvdx-tb-fs" title="Fullscreen" aria-label="Fullscreen">' +
+        '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>' +
       '<button class="nvdx-tb-close" title="Close" aria-label="Close">' +
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>';
 
@@ -88,6 +98,37 @@ function injectChrome() {
     bar.querySelector('.nvdx-tb-min').addEventListener('click', () => ipcRenderer.send('window:minimize'));
     bar.querySelector('.nvdx-tb-max').addEventListener('click', () => ipcRenderer.send('window:toggle-maximize'));
     bar.querySelector('.nvdx-tb-close').addEventListener('click', () => ipcRenderer.send('window:close'));
+
+    // Fullscreen: the button asks main.js to toggle; main.js relays state
+    // changes back so the bar can hide/reveal and the icon can swap.
+    const FS_PATH_ENTER = 'M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10';
+    const FS_PATH_EXIT = 'M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5';
+    const fsBtn = bar.querySelector('.nvdx-tb-fs');
+    fsBtn.addEventListener('click', () => ipcRenderer.send('window:toggle-fullscreen'));
+    ipcRenderer.on('window:fullscreen-changed', (_e, fs) => {
+      const de = document.documentElement;
+      de.classList.toggle('nvdx-fs', !!fs);
+      if (!fs) de.classList.remove('nvdx-tbar-hover');
+      fsBtn.title = fs ? 'Exit Fullscreen' : 'Fullscreen';
+      fsBtn.setAttribute('aria-label', fs ? 'Exit Fullscreen' : 'Fullscreen');
+      const p = fsBtn.querySelector('path');
+      if (p) p.setAttribute('d', fs ? FS_PATH_EXIT : FS_PATH_ENTER);
+    });
+
+    // In fullscreen the bar auto-hides; moving the mouse near the top edge
+    // reveals it, leaving the top area hides it again after a short grace.
+    let fsHideTimer = null;
+    document.addEventListener('mousemove', (e) => {
+      const de = document.documentElement;
+      if (!de.classList.contains('nvdx-fs')) return;
+      if (e.clientY <= 40) {
+        if (fsHideTimer !== null) { clearTimeout(fsHideTimer); fsHideTimer = null; }
+        de.classList.add('nvdx-tbar-hover');
+      } else if (de.classList.contains('nvdx-tbar-hover') && fsHideTimer === null) {
+        fsHideTimer = setTimeout(() => { fsHideTimer = null; de.classList.remove('nvdx-tbar-hover'); }, 600);
+      }
+    }, { passive: true });
+
     bar.addEventListener('dblclick', (e) => {
       if (e.target.closest('button')) return; // let the buttons handle their own clicks
       ipcRenderer.send('window:toggle-maximize');
