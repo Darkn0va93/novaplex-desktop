@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; media-src http://127.0.0.1:*">
+<title>Media Cache — N0VAPlex</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Media Cache</h1>
+  <span class="sub" id="summary"></span>
+  <span class="spacer"></span>
+  <button class="subtle" id="btn-refresh">Refresh</button>
+  <button class="ghost" id="btn-folder">Open cache folder</button>
+</header>
+<main>
+  <div class="lib-layout">
+    <div class="lib-list" id="list"></div>
+    <div class="lib-player">
+      <video id="video" controls preload="metadata"></video>
+      <div class="now" id="now-playing">Nothing playing</div>
+      <div class="hint" id="hint">Pick a cached file to play it here. Playback is served from your local disk — the N0VAPlex server is not involved. If a codec (e.g. DTS audio) won't play in-app, use “Open externally”.</div>
+    </div>
+  </div>
+</main>
+<script src="common.js"></script>
+<script src="library.js"></script>
+</body>
+</html>

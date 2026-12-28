@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Settings — N0VAPlex</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Settings</h1>
+</header>
+<main>
+  <div class="form">
+    <div class="field">
+      <label for="server">N0VAPlex server</label>
+      <div class="row">
+        <input type="text" id="server" placeholder="https://cinema.example.com">
+      </div>
+      <div class="hint">The server whose library this desktop client wraps. LAN address (e.g. http://192.168.1.50:8096) or the public route both work.</div>
+    </div>
+    <div class="field">
+      <label for="cache">Media cache folder</label>
+      <div class="row">
+        <input type="text" id="cache">
+        <button class="subtle" id="btn-browse">Browse…</button>
+      </div>
+      <div class="hint">Downloaded media is stored here and browsable in the Media Cache library. Default: ~/Videos/N0VAPlex.</div>
+    </div>
+    <div class="field">
+      <label class="check">
+        <input type="checkbox" id="ask">
+        Ask where to save (instead of caching automatically)
+      </label>
+      <div class="hint">When off, every download lands in the media cache folder automatically.</div>
+    </div>
+    <div class="row" style="display:flex;gap:10px;align-items:center">
+      <button id="btn-save">Save</button>
+      <span class="saved" id="saved"></span>
+    </div>
+  </div>
+</main>
+<script src="common.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

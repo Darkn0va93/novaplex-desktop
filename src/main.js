@@ -1,0 +1,444 @@
+'use strict';
+/**
+ * N0VAPlex Desktop — Electron main process.
+ *
+ * Wraps the N0VAPlex web UI in a native window and adds desktop-grade media
+ * handling: downloads are intercepted into a managed local cache, cached
+ * files are browsable/playable offline via a local range server, and the
+ * whole thing packages as an AppImage.
+ */
+const { app, BrowserWindow, Menu, Tray, shell, ipcMain, dialog, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const config = require('./lib/config');
+const { CacheStore } = require('./lib/cache-store');
+const { RangeServer } = require('./lib/range-server');
+const { DownloadTracker } = require('./lib/downloads');
+
+// ---------------------------------------------------------------- smoke test
+// --smoke-test=<dir> runs a headless-ish verification pass (used under xvfb):
+// loads the configured server, screenshots it, opens the library window, and
+// optionally drives one download through the interception path.
+const SMOKE = (() => {
+  const arg = process.argv.find((a) => a.startsWith('--smoke-test='));
+  if (!arg) return null;
+  return {
+    dir: arg.slice('--smoke-test='.length),
+    server: process.env.NOVAPLEX_DESKTOP_SERVER || null,
+    cache: process.env.NOVAPLEX_DESKTOP_CACHE || null,
+    downloadUrl: process.env.NOVAPLEX_DESKTOP_SMOKE_DOWNLOAD || null,
+  };
+})();
+if (SMOKE) {
+  try { fs.mkdirSync(SMOKE.dir, { recursive: true }); } catch (_) { /* noop */ }
+  app.setPath('userData', path.join(SMOKE.dir, 'userdata'));
+  // Headless smoke runs (xvfb, no real GPU): the GPU process crash-loops under
+  // software rendering and wedges both capturePage() and process exit. Force
+  // in-process GPU/viz compositing and software rendering so the harness runs
+  // and tears down cleanly. Real desktop launches are unaffected.
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-gpu');
+  app.commandLine.appendSwitch('in-process-gpu');
+  app.commandLine.appendSwitch('disable-gpu-compositing');
+  app.commandLine.appendSwitch('disable-dev-shm-usage');
+  app.commandLine.appendSwitch('no-zygote');
+}
+
+// ---------------------------------------------------------------- state
+let mainWindow = null;
+let downloadsWin = null;
+let libraryWin = null;
+let settingsWin = null;
+let tray = null;
+let store = null;
+let rangeServer = null;
+let tracker = null;
+let cfg = null;
+
+const UI = (name) => path.join(__dirname, 'ui', name);
+
+function icon() {
+  const p = path.join(__dirname, '..', 'build', 'icon.png');
+  try {
+    return nativeImage.createFromPath(p);
+  } catch (_) {
+    return nativeImage.createEmpty();
+  }
+}
+
+// ---------------------------------------------------------------- windows
+function baseWindowOpts(extra) {
+  return Object.assign({
+    width: 1280,
+    height: 860,
+    title: 'N0VAPlex Desktop',
+    icon: icon(),
+    backgroundColor: '#000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  }, extra || {});
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow(baseWindowOpts({
+    width: 1440,
+    height: 920,
+  }));
+  loadServer(mainWindow);
+
+  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    if (code === -3 || url.startsWith('file://')) return; // aborted / own page
+    if (url && url.startsWith(cfg.serverUrl)) showLoadError(mainWindow, url, desc);
+  });
+}
+
+function loadServer(win) {
+  const url = cfg.serverUrl;
+  win.loadURL(url).catch(() => { /* handled by did-fail-load */ });
+  win.setTitle('N0VAPlex Desktop');
+}
+
+function showLoadError(win, url, desc) {
+  win.loadFile(UI('error.html'), {
+    query: { url: url || '', desc: desc || '' },
+  }).catch(() => { /* noop */ });
+}
+
+function openLocalWindow(kind) {
+  const creators = {
+    downloads: () => {
+      if (downloadsWin && !downloadsWin.isDestroyed()) {
+        downloadsWin.show(); downloadsWin.focus(); return downloadsWin;
+      }
+      downloadsWin = new BrowserWindow(baseWindowOpts({ width: 760, height: 620, title: 'Downloads — N0VAPlex' }));
+      downloadsWin.loadFile(UI('downloads.html'));
+      downloadsWin.on('closed', () => { downloadsWin = null; });
+      return downloadsWin;
+    },
+    library: () => {
+      if (libraryWin && !libraryWin.isDestroyed()) {
+        libraryWin.show(); libraryWin.focus(); return libraryWin;
+      }
+      libraryWin = new BrowserWindow(baseWindowOpts({ width: 1080, height: 720, title: 'Media Cache — N0VAPlex' }));
+      libraryWin.loadFile(UI('library.html'));
+      libraryWin.on('closed', () => { libraryWin = null; });
+      return libraryWin;
+    },
+    settings: () => {
+      if (settingsWin && !settingsWin.isDestroyed()) {
+        settingsWin.show(); settingsWin.focus(); return settingsWin;
+      }
+      settingsWin = new BrowserWindow(baseWindowOpts({ width: 640, height: 560, title: 'Settings — N0VAPlex' }));
+      settingsWin.loadFile(UI('settings.html'));
+      settingsWin.on('closed', () => { settingsWin = null; });
+      return settingsWin;
+    },
+  };
+  const win = (creators[kind] || creators.downloads)();
+  return win;
+}
+
+// ---------------------------------------------------------------- menu / tray
+function buildMenu() {
+  const template = [
+    {
+      label: '&File',
+      submenu: [
+        { label: 'Downloads…', accelerator: 'CmdOrCtrl+Shift+D', click: () => openLocalWindow('downloads') },
+        { label: 'Media Cache Library…', accelerator: 'CmdOrCtrl+Shift+L', click: () => openLocalWindow('library') },
+        { label: 'Open Cache Folder', click: () => shell.openPath(cfg.cacheDir) },
+        { type: 'separator' },
+        { label: 'Settings…', click: () => openLocalWindow('settings') },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
+    {
+      label: '&View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'togglefullscreen' },
+        { type: 'separator' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+      ],
+    },
+    {
+      label: '&Help',
+      submenu: [
+        {
+          label: 'About N0VAPlex Desktop',
+          click: () => {
+            dialog.showMessageBox(mainWindow || undefined, {
+              type: 'info',
+              title: 'N0VAPlex Desktop',
+              message: `N0VAPlex Desktop ${app.getVersion()}`,
+              detail: `Server: ${cfg.serverUrl}\nCache: ${cfg.cacheDir}\n\nA desktop shell for N0VAPlex with managed local media cache and downloads.`,
+              buttons: ['OK'],
+            });
+          },
+        },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function buildTray() {
+  try {
+    tray = new Tray(icon());
+    tray.setToolTip('N0VAPlex Desktop');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open N0VAPlex', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } else createMainWindow(); } },
+      { label: 'Downloads…', click: () => openLocalWindow('downloads') },
+      { label: 'Media Cache Library…', click: () => openLocalWindow('library') },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]));
+  } catch (_) {
+    tray = null; // no system tray on this desktop — menu bar still works
+  }
+}
+
+// ---------------------------------------------------------------- IPC
+function registerIpc() {
+  ipcMain.handle('config:get', () => cfg);
+  ipcMain.handle('config:set', (_e, patch) => {
+    const prev = cfg.serverUrl;
+    cfg = config.save(patch || {});
+    try { fs.mkdirSync(cfg.cacheDir, { recursive: true }); } catch (_) { /* reported on use */ }
+    if (mainWindow && patch && patch.serverUrl && patch.serverUrl !== prev) {
+      loadServer(mainWindow);
+    }
+    return cfg;
+  });
+  ipcMain.handle('dialog:openDirectory', async () => {
+    const win = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+    const res = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+    if (res.canceled || !res.filePaths.length) return null;
+    return res.filePaths[0];
+  });
+
+  ipcMain.handle('downloads:list', () => tracker.list());
+  ipcMain.handle('downloads:cancel', (_e, id) => tracker.cancel(id));
+  ipcMain.handle('downloads:clearFinished', () => { tracker.clearFinished(); return tracker.list(); });
+
+  ipcMain.handle('library:scan', () => {
+    const entries = store.scan();
+    return { entries, cacheDir: cfg.cacheDir, totalBytes: store.totalBytes() };
+  });
+  ipcMain.handle('library:remove', (_e, id) => {
+    const ok = store.delete(id);
+    if (ok && libraryWin && !libraryWin.isDestroyed()) {
+      libraryWin.webContents.send('cache:changed');
+    }
+    return ok;
+  });
+  ipcMain.handle('library:playUrl', (_e, id) => rangeServer.mediaUrl(id));
+  ipcMain.handle('library:openExternally', (_e, id) => {
+    const entry = store.resolve(id);
+    return entry ? shell.openPath(entry.path) : 'not found';
+  });
+  ipcMain.handle('library:showInFolder', (_e, id) => {
+    const entry = store.resolve(id);
+    if (entry) shell.showItemInFolder(entry.path);
+    return !!entry;
+  });
+  ipcMain.handle('cache:openDir', () => shell.openPath(cfg.cacheDir));
+
+  ipcMain.handle('window:open', (_e, kind) => { openLocalWindow(kind); return true; });
+  ipcMain.handle('server:reload', () => { if (mainWindow) loadServer(mainWindow); return true; });
+}
+
+function pushDownloads(snapshot) {
+  if (downloadsWin && !downloadsWin.isDestroyed()) {
+    downloadsWin.webContents.send('downloads:changed', snapshot);
+  }
+}
+
+// ---------------------------------------------------------------- lifecycle
+app.whenReady().then(async () => {
+  config.init(app);
+  cfg = config.load();
+
+  if (SMOKE) {
+    const patch = {};
+    if (SMOKE.server) patch.serverUrl = SMOKE.server;
+    if (SMOKE.cache) patch.cacheDir = SMOKE.cache;
+    if (Object.keys(patch).length) cfg = config.save(patch);
+  }
+
+  try { fs.mkdirSync(cfg.cacheDir, { recursive: true }); } catch (_) { /* reported on use */ }
+
+  store = new CacheStore(() => cfg.cacheDir);
+  rangeServer = new RangeServer(store);
+  await rangeServer.start();
+
+  tracker = new DownloadTracker({
+    getCacheDir: () => cfg.cacheDir,
+    getConfig: () => cfg,
+    store,
+    onChange: pushDownloads,
+    onComplete: () => {
+      // A download landed in the cache — refresh any open library window.
+      if (libraryWin && !libraryWin.isDestroyed()) {
+        libraryWin.webContents.send('cache:changed');
+      }
+    },
+  });
+  tracker.attach(session_default());
+
+  registerIpc();
+  buildMenu();
+  buildTray();
+  createMainWindow();
+
+  // First real download of a session surfaces the Downloads window once.
+  const origOpen = openLocalWindow;
+  let announced = false;
+  tracker.onChange = (snap) => {
+    pushDownloads(snap);
+    if (!announced && snap.downloads.some((d) => d.state === 'progressing')) {
+      announced = true;
+      if (!SMOKE) openLocalWindow('downloads');
+    }
+  };
+
+  if (SMOKE) runSmoke();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+  });
+});
+
+function session_default() {
+  const { session } = require('electron');
+  return session.defaultSession;
+}
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => {
+  if (tracker) tracker.dispose();
+  if (rangeServer) rangeServer.stop();
+});
+
+// Single instance: a second launch focuses the existing window.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock && !SMOKE) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) { mainWindow.show(); mainWindow.focus(); }
+  });
+}
+
+// ---------------------------------------------------------------- smoke test
+async function runSmoke() {
+  const out = { ok: false, steps: [], download: null };
+  const step = (name, ok, info) => {
+    out.steps.push({ name, ok, info: info || null });
+    console.log(`[smoke] ${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' :: ' + info : ''}`);
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const capture = async (win, file) => {
+    // Retry once: under headless software rendering a capture taken mid-repaint
+    // (e.g. right after a cache:changed re-render) can come back empty. Each
+    // attempt is race-capped so a hung capturePage() can never block the run.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const img = await Promise.race([
+          win.webContents.capturePage(),
+          new Promise((resolve) => setTimeout(() => resolve(null), 8000)),
+        ]);
+        if (img && !img.isEmpty()) {
+          fs.writeFileSync(path.join(SMOKE.dir, file), img.toPNG());
+          return true;
+        }
+      } catch (err) { /* retry below */ }
+      if (attempt === 0) await wait(800);
+    }
+    console.log(`[smoke] capture empty (headless software rendering): ${file}`);
+    return false;
+  };
+
+  try {
+    // 1. main window loaded the server UI
+    let loaded = false;
+    for (let i = 0; i < 40 && !loaded; i++) {
+      await wait(500);
+      try {
+        const u = mainWindow.webContents.getURL();
+        loaded = u.startsWith('http');
+      } catch (_) { /* window closing */ }
+    }
+    step('main-window-loaded', loaded, mainWindow ? mainWindow.webContents.getURL() : 'no window');
+    await capture(mainWindow, 'main.png');
+
+    // 2. library window opens and renders
+    const libWin = openLocalWindow('library');
+    await wait(1500);
+    step('library-window-open', !libWin.isDestroyed());
+    await capture(libWin, 'library.png');
+
+    // 3. optional: drive one download through the interception path
+    if (SMOKE.downloadUrl) {
+      const helper = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true } });
+      await helper.loadURL('data:text/html,<a id="x" href="' + SMOKE.downloadUrl + '">go</a>' +
+        '<script>document.getElementById("x").click()</script>');
+      let done = null;
+      for (let i = 0; i < 180; i++) {
+        await wait(500);
+        const snap = tracker.list();
+        const d = snap.downloads.find((x) => x.state === 'completed');
+        if (d) { done = d; break; }
+        const bad = snap.downloads.find((x) => x.state === 'interrupted');
+        if (bad) { out.download = { error: bad.error || 'interrupted' }; break; }
+      }
+      helper.destroy();
+      out.download = done
+        ? { name: done.name, savePath: done.savePath, bytes: done.receivedBytes }
+        : out.download || { error: 'timeout' };
+      step('download-intercepted', !!done, done ? done.savePath : (out.download && out.download.error) || 'timeout');
+      if (done) {
+        await wait(1500); // let cache:changed -> library refresh settle
+        const lib = store.scan();
+        step('cache-listed', lib.some((e) => e.path === done.savePath), `${lib.length} entries in cache`);
+        await capture(libWin, 'library-after-download.png');
+      }
+    }
+
+    out.ok = out.steps.every((s) => s.ok);
+    fs.writeFileSync(path.join(SMOKE.dir, 'smoke-result.json'), JSON.stringify(out, null, 2));
+    console.log('[smoke] RESULT ' + JSON.stringify(out));
+  } catch (err) {
+    out.ok = false;
+    out.error = err.message;
+    try {
+      fs.writeFileSync(path.join(SMOKE.dir, 'smoke-result.json'), JSON.stringify(out, null, 2));
+    } catch (_) { /* noop */ }
+    console.error('[smoke] ERROR', err);
+  }
+  const code = out.ok ? 0 : 1;
+  // Best-effort teardown. Under headless software-GL the GPU/network-service
+  // children can outlive the main process, so we stop the local server,
+  // destroy windows, and exit directly. The authoritative pass/fail signal is
+  // smoke-result.json (written above), not this process' exit code.
+  try { if (rangeServer) rangeServer.stop(); } catch (_) { /* noop */ }
+  for (const w of BrowserWindow.getAllWindows()) {
+    try { w.destroy(); } catch (_) { /* noop */ }
+  }
+  process.exit(code);
+}
