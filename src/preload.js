@@ -407,15 +407,24 @@ function buildCachePill() {
       folder.addEventListener('click', () => {
         ipcRenderer.invoke('library:showInFolder', en.id).catch(() => {});
       });
+      // Escape hatch: Chromium silently drops undecodable audio tracks
+      // (DTS/TrueHD) and cannot do HEVC — this hands the file to the
+      // system player without leaving the overlay.
+      const ext = document.createElement('button');
+      ext.type = 'button';
+      ext.className = 'nvdx-cache-btn';
+      ext.textContent = '↗ Player';
+      ext.title = 'Open in your system player — use this if a file plays without audio (DTS/TrueHD) or uses codecs Chromium cannot decode (HEVC)';
+      ext.addEventListener('click', () => {
+        ipcRenderer.invoke('library:openExternally', en.id).catch(() => {});
+      });
       row.appendChild(txt);
       row.appendChild(play);
       row.appendChild(folder);
+      row.appendChild(ext);
       body.appendChild(row);
     }
   }
-
-  const INLINE_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogg', '.ogv',
-    '.mp3', '.m4a', '.aac', '.flac', '.wav', '.opus']);
 
   function showNote(text) {
     body.innerHTML = '';
@@ -435,15 +444,9 @@ function buildCachePill() {
   }
 
   function playEntry(en) {
-    const ext = String(en.ext || '').toLowerCase();
-    if (ext && !INLINE_EXTS.has(ext)) {
-      // Chromium cannot demux mkv/avi/wmv/flv/ts containers — hand the
-      // file to the system player instead of showing a broken <video>.
-      ipcRenderer.invoke('library:openExternally', en.id).catch(() => {});
-      showNote((en.name || 'This file') + ' (' + ext +
-        ') cannot play inline — opened in your default player.');
-      return;
-    }
+    // Inline-first: Chromium demuxes mkv/mp4/webm and decodes h264/aac/
+    // vp8/mp3/flac. Only genuinely unsupported codecs (hevc, dts, truehd,
+    // ...) hit the <video> error event — then offer the system player.
     ipcRenderer.invoke('cache:remote-play', en.id).then((url) => {
       if (!url) { showNote('File is no longer in the cache.'); return; }
       body.innerHTML = '';
@@ -459,11 +462,24 @@ function buildCachePill() {
       v.autoplay = true;
       v.src = url;
       v.addEventListener('error', () => {
-        if (wrap.querySelector('.nvdx-cache-empty')) return;
+        if (wrap.querySelector('.nvdx-cache-fallback')) return;
+        const box = document.createElement('div');
+        box.className = 'nvdx-cache-fallback';
+        box.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;';
         const p = document.createElement('div');
         p.className = 'nvdx-cache-empty';
-        p.textContent = 'Inline playback failed — use "Open library window" instead.';
-        wrap.insertBefore(p, wrap.firstChild);
+        p.textContent = (en.name || 'This file') +
+          ' uses a codec Chromium cannot decode inline.';
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'nvdx-cache-btn';
+        open.textContent = '▶ Open in default player';
+        open.addEventListener('click', () => {
+          ipcRenderer.invoke('library:openExternally', en.id).catch(() => {});
+        });
+        box.appendChild(p);
+        box.appendChild(open);
+        wrap.insertBefore(box, wrap.firstChild);
       });
       wrap.appendChild(v);
       wrap.appendChild(back);
