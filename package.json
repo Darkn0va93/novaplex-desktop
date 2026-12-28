@@ -1,7 +1,7 @@
 {
   "name": "novaplex-desktop",
   "productName": "N0VAPlex Desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "N0VAPlex desktop client for Linux — browse, play, download and cache media locally. Packaged as an AppImage and RPM.",
   "main": "src/main.js",
   "author": "Darkn0va93 / Hermes",
