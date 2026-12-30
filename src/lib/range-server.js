@@ -11,6 +11,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const CONTENT_TYPES = {
   '.mkv': 'video/x-matroska',
@@ -58,6 +59,10 @@ class RangeServer {
     this.store = store; // CacheStore instance
     this.server = http.createServer((req, res) => this._handle(req, res));
     this.port = null;
+    // Per-run gate: mediaUrl appends a query token that _handle checks;
+    // them). Loopback-only binding already limits exposure to this host;
+    // the gate stops other local processes from reading the cache.
+    this.gate = crypto.randomBytes(24).toString('hex');
   }
 
   start() {
@@ -79,7 +84,7 @@ class RangeServer {
   }
 
   mediaUrl(id) {
-    return `${this.baseUrl()}/media/${encodeURIComponent(id)}`;
+    return `${this.baseUrl()}/media/${encodeURIComponent(id)}?tok=${this.gate}`;
   }
 
   _handle(req, res) {
@@ -93,6 +98,11 @@ class RangeServer {
     if (!m) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'not found' }));
+      return;
+    }
+    if (url.searchParams.get('tok') !== this.gate) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'forbidden' }));
       return;
     }
     let id;
