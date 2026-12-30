@@ -1,7 +1,7 @@
 {
   "name": "novaplex-desktop",
   "productName": "N0VAPlex Desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "N0VAPlex desktop client for Linux \u2014 browse, play, download and cache media locally. Packaged as an AppImage and RPM.",
   "main": "src/main.js",
   "author": "Darkn0va93 / Hermes",
@@ -13,6 +13,7 @@
   "homepage": "https://git.example.com/novaplex-desktop",
   "scripts": {
     "start": "electron src/main.js",
+    "test": "node scripts/test-range-server.js",
     "predist": "bash scripts/fetch-mpv.sh",
     "dist": "electron-builder --linux AppImage",
     "prebuild": "bash scripts/fetch-mpv.sh",
