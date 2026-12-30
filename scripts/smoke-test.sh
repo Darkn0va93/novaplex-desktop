@@ -25,7 +25,7 @@ setsid env \
   NOVAPLEX_DESKTOP_SERVER="$SERVER" \
   NOVAPLEX_DESKTOP_CACHE="$CACHE_DIR" \
   NOVAPLEX_DESKTOP_SMOKE_DOWNLOAD="$DOWNLOAD_URL" \
-  xvfb-run -a "$BIN" --no-sandbox --smoke-test="$OUT_DIR" >"$OUT_DIR/app.log" 2>&1 &
+  xvfb-run -a "$BIN" --smoke-test="$OUT_DIR" >"$OUT_DIR/app.log" 2>&1 &
 LAUNCH_PID=$!
 
 RESULT="$OUT_DIR/smoke-result.json"
