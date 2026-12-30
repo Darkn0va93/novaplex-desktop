@@ -4,7 +4,7 @@
   "version": "0.3.0",
   "description": "N0VAPlex desktop client for Linux \u2014 browse, play, download and cache media locally. Packaged as an AppImage and RPM.",
   "main": "src/main.js",
-  "author": "Darkn0va93 / Hermes",
+  "author": "Darkn0va93",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -27,7 +27,7 @@
   "build": {
     "appId": "tech.novaplex.desktop",
     "productName": "N0VAPlex Desktop",
-    "copyright": "Copyright \u00a9 2026 Darkn0va93",
+    "copyright": "Copyright © 2026 Darkn0va93",
     "directories": {
       "output": "dist",
       "buildResources": "build"
