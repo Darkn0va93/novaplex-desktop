@@ -21,8 +21,8 @@
     "dist:rpm": "bash scripts/build-rpm.sh"
   },
   "devDependencies": {
-    "electron": "^33.4.11",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "tech.novaplex.desktop",
@@ -45,8 +45,10 @@
       "icon": "build/icon.png",
       "synopsis": "N0VAPlex desktop client",
       "desktop": {
-        "StartupWMClass": "novaplex-desktop"
-      }
+          "entry": {
+            "StartupWMClass": "novaplex-desktop"
+          }
+        }
     },
     "appImage": {
       "artifactName": "${productName}-${version}.${ext}"

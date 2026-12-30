@@ -86,6 +86,10 @@ function baseWindowOpts(extra) {
     // A dark custom title bar is injected by preload.js into every page
     // (drag region + minimize/maximize/close). Do not re-enable frame:true.
     frame: false,
+    // Electron 43+ defaults frameless Linux windows to rounded corners when
+    // the DE supports CSD; the custom title bar was designed square. Pinned
+    // to preserve the pre-upgrade look (upgrade 2026-12-30).
+    roundedCorners: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -237,7 +241,11 @@ function registerIpc() {
   });
   ipcMain.handle('dialog:openDirectory', async () => {
     const win = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
-    const res = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+    // Electron 43+ no longer lets the OS remember the last directory (dialogs
+    // default to Downloads); anchor on the configured cache dir instead.
+    let defaultPath;
+    try { if (fs.statSync(cfg.cacheDir).isDirectory()) defaultPath = cfg.cacheDir; } catch (_) { /* fall through */ }
+    const res = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath });
     if (res.canceled || !res.filePaths.length) return null;
     return res.filePaths[0];
   });
