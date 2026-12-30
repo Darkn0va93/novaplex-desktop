@@ -1,6 +1,6 @@
 # N0VAPlex Desktop
 
-A Linux desktop client for [N0VAPlex](https://git.example.com/novaplex), packaged as a self-contained **AppImage** or **RPM**. It wraps the N0VAPlex web UI in a native window and adds desktop-grade media handling:
+A Linux desktop client for N0VAPlex, packaged as a self-contained **AppImage** or **RPM**. It wraps the N0VAPlex web UI in a native window and adds desktop-grade media handling:
 
 - **Managed local media cache** — downloads are intercepted and stored in a configurable cache folder (default `~/Videos/N0VAPlex`) instead of a Save-As dialog.
 - **Download manager** — live progress, speed, ETA, and cancel for every download.
