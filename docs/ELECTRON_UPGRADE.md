@@ -43,7 +43,7 @@ Results (2026-12-30):
      app always calls `item.setSavePath()` explicitly.
    - E36 empty-`urls` filter semantics → moot (non-empty filters only).
    - E38 ozone defaults to native Wayland on Wayland sessions → flagged for
-     the manual check (the dev machine is Wayland); force X11 with
+     the manual check (the dev machine runs Wayland); force X11 with
      `--ozone-platform=x11` if anything misbehaves.
    - electron-builder 26 schema: `linux.desktop` now requires the nested
      `{ entry: { ... } }` form.
@@ -53,9 +53,9 @@ Results (2026-12-30):
    127.0.0.1:8099): main-window-loaded, library-window-open,
    download-intercepted, cache-listed → ok:true.
 7. N/A — no playback-path APIs changed; codec-router rig not required.
-8. PENDING — manual check on the dev machine: inline playback, mpv handoff for
-   HEVC/DTS/TrueHD, download interception, cache library window, tray,
-   global shortcuts (Wayland session — E38/E41 changes).
+8. PENDING — manual check on the dev machine (Wayland session): inline
+   playback, mpv handoff for HEVC/DTS/TrueHD, download interception, cache
+   library window, tray, global shortcuts (E38/E41 changes).
 9. PENDING — tag + release only after 8 is green.
 
 1. Bump both versions in `package.json`; `npm install`.
