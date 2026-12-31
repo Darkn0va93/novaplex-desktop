@@ -106,6 +106,15 @@ command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q
 EOF
 
 # --- build -----------------------------------------------------------------
+# The upstream mpv bundle (JJenkx/mpv-atmos-patched v0.1.8) ships
+# lib/ossl-modules/legacy.so with a CORRUPTED RUNPATH: 'RIGIN/../lib' —
+# the bundle's own build ate the '$O' of an unquoted '$ORIGIN' in a
+# patchelf call. The module still loads in practice (libcrypto.so.4 is
+# already in the process link-map via the other bundle libs' $ORIGIN
+# runpaths), and the AppImage ships the same bytes, so ignore rpmbuild's
+# "invalid RPATH" QA class (bit 0x0002) rather than diverging the RPM
+# from the AppImage. Repair properly if upstream ever fixes the tarball.
+export QA_RPATHS=$(( ${QA_RPATHS:-0} | 0x0002 ))
 rpmbuild -bb \
   --target "${ARCH}-linux" \
   --define "_topdir $TOP" \
