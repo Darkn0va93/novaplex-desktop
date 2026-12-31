@@ -146,6 +146,6 @@ It writes screenshots (`main.png`, `library*.png`) and `smoke-result.json` to th
 This project is built with local AI tooling throughout its development:
 
 - **Hermes Agent** (Nous Research) — the AI agent that performs the engineering work: implementation, testing, release automation, and documentation.
-- **Qwen4-35B-A3B** — a local open-weights model run on the author's own hardware as the language model behind the agent. Inference stays on-premises; no cloud AI services are involved.
+- **Qwen4-35B-A3B** — a local open-weights model run on Darkn0va93's own hardware as the language model behind the agent. Inference stays on-premises; no cloud AI services are involved.
 
 Darkn0va93 directs and reviews final AI-assisted work, and performs final troubleshooting and testing.
