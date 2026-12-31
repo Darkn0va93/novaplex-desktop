@@ -21,7 +21,7 @@ A Linux desktop client for N0VAPlex Media Server(Still in production), packaged 
 | Media Cache (`Ctrl+Shift+L`) | Scan the cache folder, play cached files locally, open externally, reveal in folder, delete. |
 | Local playback server | Serves cached files from `127.0.0.1` on a random port — guarded by a per-run random access token — with HTTP Range support so `<video>` can seek. |
 | Tray | Quick access to Downloads and the Media Cache where the desktop has a tray. The native menu bar is intentionally absent; the window shortcuts live on as global shortcuts. |
-| Settings | Server URL + cache folder. Reachable from the error page's **Settings…** button, which is shown whenever the configured server can't be reached (including first launch). |
+| Settings | Server URL + cache folder. Reachable from the error page's **Settings…** button, shown whenever the saved server can't be reached. |
 
 ## Build
 
@@ -55,7 +55,7 @@ chmod +x "dist/N0VAPlex Desktop-0.3.0.AppImage"
 ./"dist/N0VAPlex Desktop-0.3.0.AppImage" --appimage-extract-and-run
 ```
 
-On first launch the client points at a placeholder server URL, so the error page appears — open **Settings…** there and set the server URL and cache folder.
+On first launch a setup page asks for the server URL — the built-in placeholder is never dialled. After connecting, change the server URL or cache folder in **Settings** at any time.
 
 ## Development
 

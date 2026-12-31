@@ -12,8 +12,10 @@ const fs = require('fs');
 let app = null; // set via init(app) once electron 'ready'
 
 const DEFAULTS = {
-  // N0VAPlex server the desktop shell wraps. Placeholder default — users
-  // set their real server (LAN address or public route) in Settings.
+  // N0VAPlex server the desktop shell wraps. Placeholder — never dialled:
+  // a fresh install (no serverUrl in config.json) shows the setup page
+  // (setup.html) and asks for the real server; Settings can change it
+  // later at any time.
   serverUrl: 'https://novaplex.example.com',
   // Where downloaded / cached media lives. Recursive scan for the library.
   cacheDir: null, // resolved lazily to ~/Videos/N0VAPlex
@@ -48,6 +50,21 @@ function load() {
   return cfg;
 }
 
+/**
+ * True only when the user has actually saved a server URL (config.json
+ * supplies a non-empty serverUrl). The DEFAULTS placeholder does NOT
+ * count — until a real URL is saved the main window shows setup.html
+ * instead of dialling the placeholder (first-launch gate).
+ */
+function serverConfigured() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    return typeof raw.serverUrl === 'string' && raw.serverUrl.trim() !== '';
+  } catch (_) {
+    return false; // first run — no config.json yet
+  }
+}
+
 function save(patch) {
   const cfg = Object.assign(load(), patch || {});
   try {
@@ -63,4 +80,4 @@ function init(electronApp) {
   app = electronApp;
 }
 
-module.exports = { init, load, save, defaultCacheDir, configPath, DEFAULTS };
+module.exports = { init, load, save, serverConfigured, defaultCacheDir, configPath, DEFAULTS };

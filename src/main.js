@@ -105,7 +105,11 @@ function createMainWindow() {
     height: 920,
   }));
   attachFsEvents(mainWindow);
-  loadServer(mainWindow);
+  // First-launch gate: no saved serverUrl → show the setup page instead of
+  // dialling the placeholder default. The config:set IPC reloads this
+  // window onto the server once a URL is saved.
+  if (config.serverConfigured()) loadServer(mainWindow);
+  else mainWindow.loadFile(UI('setup.html'));
 
   // Codec-aware playback router: inject into the server page only, once
   // per document load (the web UI is an SPA — hash navigation does not
