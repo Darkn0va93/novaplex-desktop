@@ -111,3 +111,20 @@ It writes screenshots (`main.png`, `library*.png`) and `smoke-result.json` to th
 - Playback strategy: try the browser engine's decoders first. Titles it cannot decode (HEVC) or would play with audio silently dropped (DTS/TrueHD/E-AC3/AC3) are handed to the bundled mpv at original quality; while the server is reachable, the codec router may instead route them through the server's remux/transcode endpoints. Every cached file keeps an "open externally" escape hatch.
 - The client never stores N0VAPlex credentials itself — login happens in the embedded web UI and the session cookie is kept by Electron's session.
 - The local range server binds to `127.0.0.1` only and every media URL carries a per-run random token, so other local processes can't read the cache through it.
+
+## Third-Party Components
+
+### Bundled at runtime
+| Project | License | Use |
+|---|---|---|
+| [Electron](https://www.electronjs.org) 45.x | MIT | Application runtime; bundles [Chromium](https://www.chromium.org) (BSD-3-Clause) and [Node.js](https://nodejs.org) (MIT). |
+| [mpv](https://mpv.io), via the [JJenkx/mpv-atmos-patched](https://github.com/JJenkx/mpv-atmos-patched) v0.1.8 "stock" bundle | GPL-3.0 (fork declaration; upstream mpv is GPL-2.0-or-later) | Local handoff playback of HEVC / DTS / TrueHD titles the browser engine can't decode. Shipped as a prebuilt standalone executable launched as a separate process; corresponding source is available from the fork's releases and upstream mpv. |
+| FFmpeg (inside the mpv bundle) | LGPL-2.1-or-later and GPL components, per the bundle's build configuration | Media decoding within the bundled mpv. |
+
+### Build-time only (not distributed)
+| Project | License | Use |
+|---|---|---|
+| [electron-builder](https://www.electron.build) 26.x | MIT | AppImage / RPM artifact packaging. |
+
+### Referenced (not bundled)
+- The main window wraps the web UI of an **N0VAPlex** media server — the same author's companion project, fetched at runtime from the server address the user enters on first launch.
