@@ -148,4 +148,4 @@ This project is built with local AI tooling throughout its development:
 - **Hermes Agent** (Nous Research) — the AI agent that performs the engineering work: implementation, testing, release automation, and documentation.
 - **Qwen4-35B-A3B** — a local open-weights model run on the author's own hardware as the language model behind the agent. Inference stays on-premises; no cloud AI services are involved.
 
-All AI-assisted work is directed and reviewed by the project author (Darkn0va93), who also performs all troubleshooting and testing.
+The project author (Darkn0va93) directs and reviews all AI-assisted work, and performs all troubleshooting and testing.
