@@ -1,8 +1,8 @@
 # Electron upgrade plan (33 → 45)
 
-Status: DONE on branch `electron-45-upgrade` (2026-12-30) — electron 45.8.3 +
+Status: DONE and merged into `main` (2026-12-31) — electron 45.8.3 +
 electron-builder 26.18.0; smoke test green against scratch server. Pending:
-manual desktop check (step 8), then merge + tag/release. Tracked separately
+manual desktop check (step 8), then tag/release. Tracked separately
 from routine fixes.
 
 ## Why

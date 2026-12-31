@@ -8,9 +8,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://git.example.com/novaplex-desktop.git"
+    "url": "https://github.com/Darkn0va93/novaplex-desktop.git"
   },
-  "homepage": "https://git.example.com/novaplex-desktop",
+  "homepage": "https://github.com/Darkn0va93/novaplex-desktop",
   "scripts": {
     "start": "electron src/main.js",
     "test": "node scripts/test-range-server.js",
