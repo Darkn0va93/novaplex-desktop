@@ -1,6 +1,6 @@
 # N0VAPlex Desktop
 
-#Beta Cleint
+#Beta Client
 
 A Linux desktop client for N0VAPlex Media Server(Still in production), packaged as a self-contained **AppImage** or **RPM**. It wraps the N0VAPlex web UI in a frameless native window (dark custom title bar) and adds desktop-grade media handling:
 
