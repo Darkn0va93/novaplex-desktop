@@ -12,6 +12,18 @@ A Linux desktop client for N0VAPlex Media Server(Still in production), packaged 
 - **Cache visibility in the web UI** — a "Cache" pill with a live count is injected into the wrapped web UI, cached episodes are marked, and every cached video can be played from an overlay.
 - **Settings** — point the client at any N0VAPlex server (LAN address or public route) and choose the cache folder.
 
+## Screenshots
+
+Captured against a local demo server with a public-domain library.
+
+<img src="docs/screenshots/desktop-home.png" width="49%" alt="Home — hero, library tiles, recently added">
+<img src="docs/screenshots/desktop-browse.png" width="49%" alt="Movies library — poster grid, sort and genre filters">
+
+<img src="docs/screenshots/desktop-detail.png" width="49%" alt="Movie detail — metadata, format chips, play">
+<img src="docs/screenshots/desktop-login.png" width="49%" alt="Sign in">
+
+<img src="docs/screenshots/desktop-setup.png" width="49%" alt="First-launch server setup">
+
 ## Features
 
 | Area | What it does |
