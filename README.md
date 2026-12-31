@@ -1,32 +1,36 @@
 # N0VAPlex Desktop
 
-A Linux desktop client for N0VAPlex, packaged as a self-contained **AppImage** or **RPM**. It wraps the N0VAPlex web UI in a native window and adds desktop-grade media handling:
+A Linux desktop client for N0VAPlex, packaged as a self-contained **AppImage** or **RPM**. It wraps the N0VAPlex web UI in a frameless native window (dark custom title bar) and adds desktop-grade media handling:
 
 - **Managed local media cache** — downloads are intercepted and stored in a configurable cache folder (default `~/Videos/N0VAPlex`) instead of a Save-As dialog.
 - **Download manager** — live progress, speed, ETA, and cancel for every download.
-- **Offline library** — browse cached files and play them locally through a built-in range-request server (seeking works; the N0VAPlex server isn't involved in playback of cached media).
-- **Settings** — point the client at any N0VAPlex server (LAN or public route) and choose the cache folder.
+- **Offline library** — browse cached files and play them locally through a built-in loopback range server (seeking works; the N0VAPlex server isn't involved in playback of cached media).
+- **Bundled mpv handoff** — titles the browser engine can't decode (HEVC video; DTS/TrueHD/E-AC3/AC3 audio, which it would silently drop) are handed to a bundled mpv at original quality — no transcode, works offline from the cache. Set `NVDX_NO_MPV=1` to disable the handoff.
+- **Server-side codec routing** — while the server is reachable, incompatible titles are routed through the server's existing remux/transcode endpoints instead of local handoff; mpv stays the quality/offline path.
+- **Cache visibility in the web UI** — a "Cache" pill with a live count is injected into the wrapped web UI, cached episodes are marked, and every cached video can be played from an overlay.
+- **Settings** — point the client at any N0VAPlex server (LAN address or public route) and choose the cache folder.
 
 ## Features
 
 | Area | What it does |
 |---|---|
-| Main window | Loads the configured N0VAPlex server UI (browse, play, the built-in download menu). |
+| Main window | Frameless window with a dark custom title bar (minimize / maximize / fullscreen / close; F11 toggles fullscreen). Loads the configured N0VAPlex server UI (browse, play, the built-in download menu). |
 | Downloads (`Ctrl+Shift+D`) | Every `?download=1` request the web UI makes is routed into the cache; live list with progress. |
 | Media Cache (`Ctrl+Shift+L`) | Scan the cache folder, play cached files locally, open externally, reveal in folder, delete. |
-| Local playback server | Serves cached files from `127.0.0.1` with HTTP Range support so `<video>` can seek. |
-| Tray + menu | Quick access to Downloads, Cache, cache folder, and Settings. |
+| Local playback server | Serves cached files from `127.0.0.1` on a random port — guarded by a per-run random access token — with HTTP Range support so `<video>` can seek. |
+| Tray | Quick access to Downloads and the Media Cache where the desktop has a tray. The native menu bar is intentionally absent; the window shortcuts live on as global shortcuts. |
+| Settings | Server URL + cache folder. Reachable from the error page's **Settings…** button, which is shown whenever the configured server can't be reached (including first launch). |
 
 ## Build
 
-Requires Node.js ≥ 20 and npm. On Fedora, `fuse2`/`fuse3` must be present to *run* an AppImage (the build itself does not need FUSE).
+Requires Node.js ≥ 20 and npm. On Fedora, `fuse2`/`fuse3` must be present to *run* an AppImage (the build itself does not need FUSE). Every build path fetches the bundled mpv runtime first (`scripts/fetch-mpv.sh` — idempotent, cached in gitignored `resources/`).
 
 ```bash
 npm install
 ./scripts/build-appimage.sh        # or: npm run dist
 ```
 
-The artifact lands in `dist/N0VAPlex Desktop-<version>.AppImage`.
+The artifact lands in `dist/N0VAPlex Desktop-<version>.AppImage` (~160 MB including the mpv bundle).
 
 ### RPM
 
@@ -37,46 +41,54 @@ npm run dist:rpm          # or: ./scripts/build-rpm.sh
 The artifact lands in `dist/N0VAPlex-Desktop-<version>.<arch>.rpm`. It installs to `/opt/novaplex-desktop` with a `/usr/bin/novaplex-desktop` launcher, desktop entry, and icon. The RPM is built directly with `rpmbuild` (electron-builder's bundled fpm is incompatible with rpm ≥ 6 buildroots and Fedora ≥ 38's libcrypt).
 
 ```bash
-sudo rpm -i "dist/N0VAPlex-Desktop-0.1.0.x86_64.rpm"
+sudo rpm -i "dist/N0VAPlex-Desktop-0.3.0.x86_64.rpm"
 ```
 
 ## Run
 
 ```bash
-chmod +x "dist/N0VAPlex Desktop-0.1.0.AppImage"
-./"dist/N0VAPlex Desktop-0.1.0.AppImage"
+chmod +x "dist/N0VAPlex Desktop-0.3.0.AppImage"
+./"dist/N0VAPlex Desktop-0.3.0.AppImage"
 # If FUSE isn't available:
-./"dist/N0VAPlex Desktop-0.1.0.AppImage" --appimage-extract-and-run
+./"dist/N0VAPlex Desktop-0.3.0.AppImage" --appimage-extract-and-run
 ```
 
-On first launch, open **Settings** (menu → Settings, or the error page's Settings button) and set the server URL and cache folder.
+On first launch the client points at a placeholder server URL, so the error page appears — open **Settings…** there and set the server URL and cache folder.
 
 ## Development
 
 ```bash
 npm start          # run from source with the bundled Electron
+npm test           # range-server unit tests (self-contained, no server needed)
 ```
 
 ### Layout
 
 ```
 src/
-  main.js            Electron main process: windows, menu/tray, IPC, smoke test
-  preload.js         contextBridge for local (file://) windows only
+  main.js            Electron main process: windows, IPC, tray, smoke test
+  preload.js         custom title bar injection, cache UI, contextBridge for
+                     local (file://) windows only
   lib/
-    config.js        persistent settings (serverUrl, cacheDir, askWhereToSave)
-    cache-store.js   recursive cache scan + sidecar metadata + id resolution
-    range-server.js  localhost HTTP server with Range support for cached media
+    config.js        persistent settings (serverUrl, cacheDir)
+    cache-store.js   recursive cache scan + sidecar metadata (.nvmeta.json)
+    range-server.js  loopback HTTP server with Range support + per-run gate token
     downloads.js     will-download interception + progress tracking
+    codec-router-page.js  page-world router: bad codecs -> server remux/transcode
+                     endpoints, else the bundled mpv
+    external-player.js    mpv handoff (binary resolution, single-child tracking)
   ui/
     style.css        shared N0VAPlex-styled UI
     downloads.*      Downloads window
     library.*        Media Cache window
     settings.*       Settings window
-    error.*          "server unreachable" page
+    error.*          "server unreachable" page (Settings entry point)
 build/icon.svg       app icon source (rasterized to build/icon.png)
 scripts/build-appimage.sh
-scripts/build-rpm.sh       RPM via system rpmbuild (fpm-free)
+scripts/build-rpm.sh          RPM via system rpmbuild (fpm-free)
+scripts/fetch-mpv.sh          download + trim the bundled mpv runtime
+scripts/smoke-test.sh         headless smoke-test runner (xvfb)
+scripts/test-range-server.js  range-server unit tests (npm test)
 ```
 
 ### Smoke test
@@ -90,9 +102,10 @@ NOVAPLEX_DESKTOP_SMOKE_DOWNLOAD='http://127.0.0.1:8099/api/stream/1?download=1' 
 xvfb-run -a npx electron src/main.js --smoke-test=/tmp/nvdx-smoke
 ```
 
-It writes screenshots (`main.png`, `library*.png`) and `smoke-result.json` to the target dir and exits non-zero if any step fails.
+It writes screenshots (`main.png`, `library*.png`) and `smoke-result.json` to the target dir; the authoritative pass/fail is the JSON's `ok` field. `scripts/smoke-test.sh <server-url> <download-url> [cache] [out] [binary]` wraps this under xvfb and kills the whole process tree afterwards.
 
 ## Notes
 
-- Playback of cached media uses the browser engine's decoders; formats/codecs it can't handle (e.g. DTS audio in some MKVs) can be opened with an external player via **Open externally**.
+- Playback strategy: try the browser engine's decoders first. Titles it cannot decode (HEVC) or would play with audio silently dropped (DTS/TrueHD/E-AC3/AC3) are handed to the bundled mpv at original quality; while the server is reachable, the codec router may instead route them through the server's remux/transcode endpoints. Every cached file keeps an "open externally" escape hatch.
 - The client never stores N0VAPlex credentials itself — login happens in the embedded web UI and the session cookie is kept by Electron's session.
+- The local range server binds to `127.0.0.1` only and every media URL carries a per-run random token, so other local processes can't read the cache through it.
