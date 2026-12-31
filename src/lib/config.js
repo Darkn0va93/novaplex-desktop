@@ -14,7 +14,7 @@ let app = null; // set via init(app) once electron 'ready'
 const DEFAULTS = {
   // N0VAPlex server the desktop shell wraps. Placeholder default — users
   // set their real server (LAN address or public route) in Settings.
-  serverUrl: 'https://cinema.example.com',
+  serverUrl: 'https://novaplex.example.com',
   // Where downloaded / cached media lives. Recursive scan for the library.
   cacheDir: null, // resolved lazily to ~/Videos/N0VAPlex
   // When false (default) every download is routed into the managed cache.
